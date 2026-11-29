@@ -281,6 +281,39 @@ function bulanLembur(string $tgl): string {
     if ($tgl > tutupBuku($y, $mo)) { $mo++; if ($mo > 12) { $mo = 1; $y++; } }
     return sprintf('%04d-%02d %s', $y, $mo, BLN_ID[$mo]);
 }
+/** Pengajuan terlambat: bila periode tanggal lembur sudah tutup buku, masuk periode berjalan agar tetap terbayar. */
+function bulanLemburAjuan(string $tgl, string $today): string {
+    $a = bulanLembur($tgl); $b = bulanLembur($today);
+    return strcmp(substr($a, 0, 7), substr($b, 0, 7)) < 0 ? $b : $a;
+}
+const LEMBUR_MUNDUR_HARI = 40;
+function menitJam(string $v): ?int {
+    return preg_match('/^(\d{1,2}):(\d{2})/', $v, $m) ? (int)$m[1] * 60 + (int)$m[2] : null;
+}
+/** Hari yang berpotensi lembur tapi belum diajukan: masuk di hari libur, atau pulang jauh lewat jam pulang. */
+function potensiLembur(array $row): ?array {
+    global $CFG;
+    $tgl = $row['properties']['Tanggal']['date']['start'] ?? '';
+    if ($tgl === '' || sel($row, 'Status Lembur') !== '') return null;
+    if ($tgl < date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days'))) return null;
+    if ($tgl === date('Y-m-d') && txt($row, 'Jam Keluar') === '') return null; // hari ini: tunggu absen pulang
+    $m = txt($row, 'Jam Masuk'); $k = txt($row, 'Jam Keluar');
+    $mm = menitJam($m); $mk = menitJam($k);
+    $libur = (int)date('N', strtotime($tgl)) >= 6 || in_array($tgl, LIBUR, true);
+    if ($libur) {
+        if ($mm === null) return null;
+        $lebih = $mk === null ? null : (($mk - $mm + 1440) % 1440);
+        $alasan = 'Masuk di hari libur';
+    } else {
+        if ($mk === null) return null;
+        $pulang = menitJam((string)($CFG['jam_pulang'] ?? '16:30')) ?? 990;
+        $lewat = $mk < 5 * 60 ? $mk + 1440 - $pulang : $mk - $pulang; // pulang lewat tengah malam
+        if ($lewat < (int)($CFG['lembur_min_menit'] ?? 60)) return null;
+        $lebih = $lewat;
+        $alasan = 'Pulang ' . sprintf('%d jam %d menit', intdiv($lewat, 60), $lewat % 60) . ' setelah jam pulang';
+    }
+    return ['t' => $tgl, 'm' => $m, 'k' => $k, 'lebih' => $lebih, 'why' => $alasan, 'tp' => tipeOtomatis($tgl, $k), 'pid' => $row['id']];
+}
 function lemburOut(array $x): array {
     $o = rowOut($x, true);
     $o['nama'] = preg_replace('/\s+-\s+\d{4}-\d{2}-\d{2}$/', '', txt($x, 'Judul'));
@@ -664,7 +697,7 @@ try {
             $tgl = p('tgl', $today);
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) fail('Tanggal tidak valid.');
             if ($tgl > $today) fail('Lembur hanya bisa diajukan untuk hari ini atau hari yang sudah lewat.');
-            if ($tgl < date('Y-m-d', strtotime('-7 days'))) fail('Pengajuan lembur maksimal 7 hari ke belakang.');
+            if ($tgl < date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days'))) fail('Pengajuan lembur maksimal ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang.');
             $alasan = clean(p('alasan'), 300);
             if (mb_strlen($alasan) < 5) fail('Tulis alasan / pekerjaan lembur (min. 5 huruf).');
             $rencana = p('rencana');
@@ -677,7 +710,7 @@ try {
                 'Nominal Lembur' => ['number' => null],
                 'Transport Lembur' => ['number' => null],
                 'Makan Lembur' => ['number' => null],
-                'Bulan Lembur' => ['select' => ['name' => bulanLembur($tgl)]],
+                'Bulan Lembur' => ['select' => ['name' => bulanLemburAjuan($tgl, $today)]],
             ];
             $row = dayRow($kid, $tgl);
             if ($row) {
@@ -695,6 +728,20 @@ try {
                 notion('POST', '/v1/pages', ['parent' => ['type' => 'data_source_id', 'data_source_id' => DS_ABSENSI], 'properties' => $props]);
             }
             out(['ok' => true, 'msg' => 'Pengajuan lembur terkirim ke atasan, menunggu persetujuan.']);
+
+        case 'lembur_potensi':
+            if (chk($k, 'Approver Lembur')) out(['ok' => true, 'rows' => []]);
+            $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
+                'filter' => ['and' => [
+                    ['property' => 'Karyawan', 'relation' => ['contains' => $kid]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days'))]],
+                ]],
+                'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']],
+                'page_size' => 100,
+            ]);
+            $pot = array_values(array_filter(array_map('potensiLembur', $r['results'] ?? [])));
+            usort($pot, fn($a, $b) => strcmp($b['t'], $a['t']));
+            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'rows' => $pot]);
 
         case 'lembur_saya':
             $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [

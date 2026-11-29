@@ -217,6 +217,11 @@ nav button{position:relative}
         <h3>Riwayat keputusan (14 hari terakhir)</h3>
         <div id="lbDone"></div>
       </div>
+      <div class="card hidden" id="lbPotCard">
+        <h3>Potensi lembur belum diajukan <span class="tag warn" id="lbPotN">0</span></h3>
+        <div class="foot" style="text-align:left;margin:0 0 4px">Dari absen Anda <span id="lbPotHari">40</span> hari terakhir: pulang ≥ 1 jam setelah jam pulang, atau masuk di hari libur. Ketuk <b>Ajukan</b>, tulis alasannya, selesai.</div>
+        <div class="list" id="lbPot"></div>
+      </div>
       <div class="card" id="lbAjukanCard">
         <h3>Ajukan lembur</h3>
         <div class="row2">
@@ -331,7 +336,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.5.2'
+  VERSION: '1.6.0'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -502,6 +507,33 @@ async function batalLembur(pid, btn){
     toast(r.msg,'ok'); loadLembur();
   }catch(e){ toast(e.message,'err'); btn.disabled=false; delete btn.dataset.ok; btn.textContent='Batalkan'; }
 }
+// Potensi lembur: hari dengan absen lewat jam pulang / masuk hari libur yang belum diajukan.
+let POT=[];
+async function loadPotensi(){
+  try{
+    const r=await api({action:'lembur_potensi', id:S.user.id, pin:S.user.pin});
+    if(!r.ok) throw new Error(r.msg);
+    POT=r.rows||[]; $('lbPotHari').textContent=r.hari||40; $('lbPotN').textContent=POT.length;
+    $('lbPotCard').classList.toggle('hidden', !POT.length);
+    const lama=v=>v==null?'':`${Math.floor(v/60)} jam ${v%60} menit`;
+    $('lbPot').innerHTML=POT.map((x,i)=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small><span style="font-variant-numeric:tabular-nums">🕘 ${x.m||'--:--'} → ${x.k||'--:--'}</span><br><span class="dur">${esc(x.why)}${x.why.startsWith('Masuk')&&x.lebih!=null?' · kerja '+lama(x.lebih):''}</span></small></div><div class="r"><button class="mini" onclick="ajukanPotensi(${i})">Ajukan</button></div></div>`).join('');
+  }catch(e){ $('lbPotCard').classList.add('hidden'); }
+}
+function ajukanPotensi(i){
+  const x=POT[i]; if(!x) return;
+  sheet2(`<h3>Ajukan lembur ${fmtTgl(x.t)}</h3><p>Absen ${x.m||'--:--'} → ${x.k||'--:--'} · ${esc(x.why)}</p><label for="ptAlasan">Alasan / pekerjaan lembur</label><textarea id="ptAlasan" maxlength="300" placeholder="Contoh: menyelesaikan laporan bulanan"></textarea><div class="err" id="ptErr"></div><div class="row2"><button class="btn ghost" onclick="closeSheet2()">Batal</button><button class="btn" id="ptKirim">Kirim ke Pak Richard</button></div>`);
+  $('ptAlasan').focus();
+  $('ptKirim').onclick=async()=>{
+    const alasan=clean($('ptAlasan').value), err=$('ptErr'); err.textContent='';
+    if(alasan.length<5) return err.textContent='Tulis alasan / pekerjaan lembur (min. 5 huruf).';
+    const b=$('ptKirim'); b.disabled=true; b.innerHTML='<span class="spin"></span> Mengirim…';
+    try{
+      const r=await api({action:'lembur_ajukan', id:S.user.id, pin:S.user.pin, tgl:x.t, alasan, rencana:''});
+      if(!r.ok) throw new Error(r.msg||'Gagal mengirim.');
+      closeSheet2(); toast(r.msg,'ok'); loadLembur();
+    }catch(e){ err.textContent=e.message; b.disabled=false; b.textContent='Kirim ke Pak Richard'; }
+  };
+}
 async function kirimLembur(){
   const err=$('lbErr'); err.textContent='';
   const tgl=$('lbTgl').value, alasan=clean($('lbAlasan').value), rencana=$('lbRencana').value;
@@ -534,6 +566,7 @@ async function loadLembur(){
   // Approver (Direktur) tidak mengajukan lembur: hanya persetujuan tim + ringkasan bulanan.
   const dir=!!S.user.appr;
   $('lbAjukanCard').classList.toggle('hidden', dir); $('lbSayaCard').classList.toggle('hidden', dir);
+  if(dir) $('lbPotCard').classList.add('hidden'); else loadPotensi();
   $('lbSaya').innerHTML='<div class="empty">Memuat…</div>';
   const jobs=[dir?Promise.resolve({ok:true,rows:[]}):api({action:'lembur_saya', id:S.user.id, pin:S.user.pin})];
   if(S.user.lview) jobs.push(api({action:'lembur_list', id:S.user.id, pin:S.user.pin}));
@@ -963,7 +996,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   $('btnLogout').onclick=()=>logout();
   $('btnRefresh').onclick=()=>refreshLoc().catch(e=>toast(e.message,'err'));
   $('btnMasuk').onclick=()=>doAbsen('masuk'); $('btnPulang').onclick=()=>doAbsen('pulang');
-  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date()); $('rkTgl').onchange=loadRekap;
+  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date()); $('lbTgl').min=ymd(new Date(Date.now()-40*864e5)); $('rkTgl').onchange=loadRekap;
   const geser=n=>{ const d=new Date(($('rkTgl').value||ymd(new Date()))+'T00:00:00'); d.setDate(d.getDate()+n); if(ymd(d)>ymd(new Date())) return; $('rkTgl').value=ymd(d); loadRekap(); };
   $('segHari').onclick=()=>{ setSeg(false); loadRekap(); }; $('segBulan').onclick=()=>setSeg(true);
   $('btnGaji').onclick=bukaGaji; $('btnPin').onclick=gantiPin; $('btnInfo').onclick=pasangInfo;
