@@ -219,7 +219,7 @@ nav button{position:relative}
       </div>
       <div class="card hidden" id="lbPotCard">
         <h3>Potensi lembur belum diajukan <span class="tag warn" id="lbPotN">0</span></h3>
-        <div class="foot" style="text-align:left;margin:0 0 4px">Dari absen Anda <span id="lbPotHari">40</span> hari terakhir: pulang ≥ 1 jam setelah jam pulang, atau masuk di hari libur. Ketuk <b>Ajukan</b>, tulis alasannya, selesai.</div>
+        <div class="foot" style="text-align:left;margin:0 0 4px">Dari absen Anda sejak <b id="lbPotMulai">-</b>: pulang ≥ 1 jam setelah jam pulang, atau masuk di hari libur. Ketuk <b>Ajukan</b>, tulis alasan lemburnya, lalu kirim.</div>
         <div class="list" id="lbPot"></div>
       </div>
       <div class="card" id="lbAjukanCard">
@@ -336,7 +336,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.6.0'
+  VERSION: '1.6.1'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -485,7 +485,10 @@ async function loadRiwayat(silent){
 const esc = s => String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const rupiah = n => 'Rp '+Number(n||0).toLocaleString('id-ID');
 // Periode lembur 'YYYY-MM': lewat hari kerja terakhir bulan itu masuk bulan berikutnya.
-function periodeLembur(t){ let [y,m]=t.split('-').map(Number); const d=new Date(y,m,0); while(d.getDay()===0||d.getDay()===6) d.setDate(d.getDate()-1); if(t>ymd(d)){ m++; if(m>12){m=1;y++;} } return `${y}-${pad(m)}`; }
+// Periode lembur 'YYYY-MM' (sama dengan tutupBuku di api.php): s/d Sep 2026 hari kerja terakhir; Okt 2026 cut-off 29 Okt; mulai Nov 2026 tgl 1 s/d akhir bulan.
+function periodeLembur(t){ let [y,m]=t.split('-').map(Number); const d=new Date(y,m,0); let tb;
+  if(y*100+m===202610) tb='2026-10-29'; else if(y*100+m>202610) tb=ymd(d); else { while(d.getDay()===0||d.getDay()===6) d.setDate(d.getDate()-1); tb=ymd(d); }
+  if(t>tb){ m++; if(m>12){m=1;y++;} } return `${y}-${pad(m)}`; }
 // Lama kerja dari jam masuk s/d jam pulang (lewat tengah malam dihitung +24 jam). '' jika salah satu kosong.
 function durasi(m,k){ const t=v=>{const a=/^(\d{1,2}):(\d{2})/.exec(v||''); return a?(+a[1])*60+(+a[2]):null;}; const a=t(m), b=t(k); if(a===null||b===null) return ''; let d=b-a; if(d<0) d+=1440; return `${Math.floor(d/60)} jam ${d%60} menit`; }
 function pulangAwal(x){ if(!x.k||!x.m||!x.t) return false; const d=new Date(x.t+'T00:00:00').getDay(); return d>0&&d<6&&x.k>='05:00'&&x.k<CFG.JAM_PULANG; }
@@ -513,7 +516,7 @@ async function loadPotensi(){
   try{
     const r=await api({action:'lembur_potensi', id:S.user.id, pin:S.user.pin});
     if(!r.ok) throw new Error(r.msg);
-    POT=r.rows||[]; $('lbPotHari').textContent=r.hari||40; $('lbPotN').textContent=POT.length;
+    POT=r.rows||[]; $('lbPotN').textContent=POT.length; if(r.mulai){ $('lbPotMulai').textContent=fmtTgl(r.mulai); $('lbTgl').min=r.mulai; }
     $('lbPotCard').classList.toggle('hidden', !POT.length);
     const lama=v=>v==null?'':`${Math.floor(v/60)} jam ${v%60} menit`;
     $('lbPot').innerHTML=POT.map((x,i)=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small><span style="font-variant-numeric:tabular-nums">🕘 ${x.m||'--:--'} → ${x.k||'--:--'}</span><br><span class="dur">${esc(x.why)}${x.why.startsWith('Masuk')&&x.lebih!=null?' · kerja '+lama(x.lebih):''}</span></small></div><div class="r"><button class="mini" onclick="ajukanPotensi(${i})">Ajukan</button></div></div>`).join('');
@@ -523,6 +526,7 @@ function ajukanPotensi(i){
   const x=POT[i]; if(!x) return;
   sheet2(`<h3>Ajukan lembur ${fmtTgl(x.t)}</h3><p>Absen ${x.m||'--:--'} → ${x.k||'--:--'} · ${esc(x.why)}</p><label for="ptAlasan">Alasan / pekerjaan lembur</label><textarea id="ptAlasan" maxlength="300" placeholder="Contoh: menyelesaikan laporan bulanan"></textarea><div class="err" id="ptErr"></div><div class="row2"><button class="btn ghost" onclick="closeSheet2()">Batal</button><button class="btn" id="ptKirim">Kirim ke Pak Richard</button></div>`);
   $('ptAlasan').focus();
+  const pk=$('ptKirim'), cek=()=>{ pk.disabled=clean($('ptAlasan').value).length<5; }; cek(); $('ptAlasan').oninput=cek;
   $('ptKirim').onclick=async()=>{
     const alasan=clean($('ptAlasan').value), err=$('ptErr'); err.textContent='';
     if(alasan.length<5) return err.textContent='Tulis alasan / pekerjaan lembur (min. 5 huruf).';
@@ -996,7 +1000,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   $('btnLogout').onclick=()=>logout();
   $('btnRefresh').onclick=()=>refreshLoc().catch(e=>toast(e.message,'err'));
   $('btnMasuk').onclick=()=>doAbsen('masuk'); $('btnPulang').onclick=()=>doAbsen('pulang');
-  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date()); $('lbTgl').min=ymd(new Date(Date.now()-40*864e5)); $('rkTgl').onchange=loadRekap;
+  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date()); $('lbTgl').min=[ymd(new Date(Date.now()-40*864e5)),'2026-10-30'].sort()[1]; $('rkTgl').onchange=loadRekap;
   const geser=n=>{ const d=new Date(($('rkTgl').value||ymd(new Date()))+'T00:00:00'); d.setDate(d.getDate()+n); if(ymd(d)>ymd(new Date())) return; $('rkTgl').value=ymd(d); loadRekap(); };
   $('segHari').onclick=()=>{ setSeg(false); loadRekap(); }; $('segBulan').onclick=()=>setSeg(true);
   $('btnGaji').onclick=bukaGaji; $('btnPin').onclick=gantiPin; $('btnInfo').onclick=pasangInfo;

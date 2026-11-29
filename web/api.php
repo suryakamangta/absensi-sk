@@ -270,11 +270,16 @@ function propsTarif(array $tr): array {
         'Nominal Lembur' => ['number' => $tr['t'] + $tr['m']],
     ];
 }
-/** Periode rekap lembur: tutup buku hari kerja terakhir tiap bulan (seperti rekap Excel). */
+/** Periode rekap lembur (tanggal tutup buku tiap bulan):
+ *  - s/d Sep 2026: hari kerja terakhir bulan itu (pola rekap Excel lama);
+ *  - Okt 2026: cut-off 29 Okt (30-31 Okt masuk periode November);
+ *  - mulai Nov 2026: satu bulan penuh, tanggal 1 s/d akhir bulan. */
 function tutupBuku(int $y, int $mo): string {
-    $d = strtotime(sprintf('%04d-%02d-01', $y, $mo) . ' +1 month -1 day');
-    while ((int)date('N', $d) >= 6) $d -= 86400;
-    return date('Y-m-d', $d);
+    $akhir = strtotime(sprintf('%04d-%02d-01', $y, $mo) . ' +1 month -1 day');
+    if ($y * 100 + $mo === 202610) return '2026-10-29';
+    if ($y * 100 + $mo > 202610) return date('Y-m-d', $akhir);
+    while ((int)date('N', $akhir) >= 6) $akhir -= 86400;
+    return date('Y-m-d', $akhir);
 }
 function bulanLembur(string $tgl): string {
     $y = (int)substr($tgl, 0, 4); $mo = (int)substr($tgl, 5, 2);
@@ -287,6 +292,11 @@ function bulanLemburAjuan(string $tgl, string $today): string {
     return strcmp(substr($a, 0, 7), substr($b, 0, 7)) < 0 ? $b : $a;
 }
 const LEMBUR_MUNDUR_HARI = 40;
+const LEMBUR_MULAI = '2026-10-30'; // sebelum ini periode lembur sudah tutup buku & dibayar
+/** Tanggal paling awal yang masih boleh diajukan lembur: 40 hari ke belakang, tapi tidak sebelum LEMBUR_MULAI. */
+function lemburTglMin(): string {
+    return max(date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days')), LEMBUR_MULAI);
+}
 function menitJam(string $v): ?int {
     return preg_match('/^(\d{1,2}):(\d{2})/', $v, $m) ? (int)$m[1] * 60 + (int)$m[2] : null;
 }
@@ -295,7 +305,7 @@ function potensiLembur(array $row): ?array {
     global $CFG;
     $tgl = $row['properties']['Tanggal']['date']['start'] ?? '';
     if ($tgl === '' || sel($row, 'Status Lembur') !== '') return null;
-    if ($tgl < date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days'))) return null;
+    if ($tgl < lemburTglMin()) return null;
     if ($tgl === date('Y-m-d') && txt($row, 'Jam Keluar') === '') return null; // hari ini: tunggu absen pulang
     $m = txt($row, 'Jam Masuk'); $k = txt($row, 'Jam Keluar');
     $mm = menitJam($m); $mk = menitJam($k);
@@ -697,7 +707,7 @@ try {
             $tgl = p('tgl', $today);
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) fail('Tanggal tidak valid.');
             if ($tgl > $today) fail('Lembur hanya bisa diajukan untuk hari ini atau hari yang sudah lewat.');
-            if ($tgl < date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days'))) fail('Pengajuan lembur maksimal ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang.');
+            if ($tgl < lemburTglMin()) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin())) . ' (maks. ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang).');
             $alasan = clean(p('alasan'), 300);
             if (mb_strlen($alasan) < 5) fail('Tulis alasan / pekerjaan lembur (min. 5 huruf).');
             $rencana = p('rencana');
@@ -734,14 +744,14 @@ try {
             $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
                 'filter' => ['and' => [
                     ['property' => 'Karyawan', 'relation' => ['contains' => $kid]],
-                    ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days'))]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_after' => lemburTglMin()]],
                 ]],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']],
                 'page_size' => 100,
             ]);
             $pot = array_values(array_filter(array_map('potensiLembur', $r['results'] ?? [])));
             usort($pot, fn($a, $b) => strcmp($b['t'], $a['t']));
-            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'rows' => $pot]);
+            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'mulai' => lemburTglMin(), 'rows' => $pot]);
 
         case 'lembur_saya':
             $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
