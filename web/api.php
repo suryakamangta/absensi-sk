@@ -11,6 +11,40 @@
 declare(strict_types=1);
 date_default_timezone_set('Asia/Jakarta');
 
+$CFG = require __DIR__ . '/config.php';
+require __DIR__ . '/rekap_lembur.php';
+
+/* ---------- Unduh file (lampiran pengumuman, rekap Excel): GET api.php?f=<id>&s=<tanda tangan> ---------- */
+function fileSig(string $id): string { global $CFG; return substr(hash_hmac('sha256', $id, (string)$CFG['notion_token'] . '|sk-file'), 0, 24); }
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['f'])) {
+    $id = (string)$_GET['f'];
+    $meta = preg_match('/^[a-z0-9_-]{6,60}$/', $id) && hash_equals(fileSig($id), (string)($_GET['s'] ?? '')) ? json_decode((string)@file_get_contents(__DIR__ . "/data/files/$id.json"), true) : null;
+    $path = __DIR__ . "/data/files/$id.bin";
+    if (!is_array($meta) || !is_file($path) || (!empty($meta['exp']) && $meta['exp'] < time())) {
+        http_response_code(404); header('Content-Type: text/plain; charset=utf-8'); echo 'File tidak ditemukan atau tautan sudah kedaluwarsa.'; exit;
+    }
+    $inline = preg_match('#^(application/pdf|image/)#', $meta['mime'] ?? '');
+    header('Content-Type: ' . ($meta['mime'] ?? 'application/octet-stream'));
+    header('Content-Length: ' . filesize($path));
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=300');
+    $fn = preg_replace('/[^A-Za-z0-9._ -]+/', '_', (string)($meta['name'] ?? 'file'));
+    header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . $fn . '"; filename*=UTF-8\'\'' . rawurlencode((string)($meta['name'] ?? 'file')));
+    readfile($path); exit;
+}
+/** Simpan file ke data/files; kembalikan id. $ttl detik (0 = permanen). */
+function simpanFile(string $bin, string $name, string $mime, int $ttl = 0, string $prefix = 'f'): string {
+    $dir = __DIR__ . '/data/files';
+    if (!is_dir($dir)) @mkdir($dir, 0750, true);
+    foreach (glob("$dir/*.json") ?: [] as $j) { $m = json_decode((string)@file_get_contents($j), true); if (!empty($m['exp']) && $m['exp'] < time()) { @unlink($j); @unlink(substr($j, 0, -5) . '.bin'); } }
+    $id = $prefix . '_' . bin2hex(random_bytes(8));
+    if (@file_put_contents("$dir/$id.bin", $bin) === false) throw new RuntimeException('Gagal menyimpan file di server.');
+    file_put_contents("$dir/$id.json", json_encode(['name' => $name, 'mime' => $mime, 'size' => strlen($bin), 'exp' => $ttl ? time() + $ttl : 0, 'at' => date('Y-m-d H:i')]));
+    return $id;
+}
+function hapusFile(string $id): void { if (preg_match('/^[a-z0-9_-]{6,60}$/', $id)) { @unlink(__DIR__ . "/data/files/$id.bin"); @unlink(__DIR__ . "/data/files/$id.json"); } }
+function fileUrl(string $id): string { return 'api.php?f=' . $id . '&s=' . fileSig($id); }
+
 // Hanya web absensi sendiri dan APK (salinan bawaan APK = origin "null") yang boleh memanggil API dari browser.
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if (in_array($origin, ['https://suryakamangta.co.id', 'https://www.suryakamangta.co.id', 'null'], true)) {
@@ -22,8 +56,6 @@ header('Access-Control-Allow-Methods: POST, OPTIONS');
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(204); exit; }
-
-$CFG = require __DIR__ . '/config.php';
 
 const NOTION_VERSION = '2025-09-03';
 const DS_KARYAWAN = 'ff1a2b01-5d22-8337-a0d9-87310d3db010';
@@ -301,11 +333,11 @@ function menitJam(string $v): ?int {
     return preg_match('/^(\d{1,2}):(\d{2})/', $v, $m) ? (int)$m[1] * 60 + (int)$m[2] : null;
 }
 /** Hari yang berpotensi lembur tapi belum diajukan: masuk di hari libur, atau pulang jauh lewat jam pulang. */
-function potensiLembur(array $row): ?array {
+function potensiLembur(array $row, bool $batas = true): ?array {
     global $CFG;
     $tgl = $row['properties']['Tanggal']['date']['start'] ?? '';
     if ($tgl === '' || sel($row, 'Status Lembur') !== '') return null;
-    if ($tgl < lemburTglMin()) return null;
+    if ($batas && $tgl < lemburTglMin()) return null;
     if ($tgl === date('Y-m-d') && txt($row, 'Jam Keluar') === '') return null; // hari ini: tunggu absen pulang
     $m = txt($row, 'Jam Masuk'); $k = txt($row, 'Jam Keluar');
     $mm = menitJam($m); $mk = menitJam($k);
@@ -502,6 +534,46 @@ function saldoCuti(array $k, ?int $th = null): array {
     $used = $pakai[$th] ?? 0;
     return ['tahun' => $th, 'jatah' => $jatah, 'carry' => $carry, 'terpakai' => $used, 'menunggu' => $tunggu[$th] ?? 0,
         'sisa' => max(0, $jatah + $carry - $used), 'carry_max' => CUTI_CARRY_MAX];
+}
+
+/* ---------------- Payroll Lembur (rekap Excel per periode) ---------------- */
+/** Data source database "Payroll Lembur". Dibuat otomatis (sekali) di halaman yang sama dengan database Payroll. */
+function payrollLemburDs(): string {
+    global $CFG;
+    if (!empty($CFG['ds_payroll_lembur'])) return $CFG['ds_payroll_lembur'];
+    $c = jget('payroll_lembur.json', null);
+    if (is_array($c) && !empty($c['ds'])) {
+        try { notion('GET', '/v1/data_sources/' . $c['ds']); return $c['ds']; } catch (NotFound $e) { /* dihapus di Notion: buat ulang */ }
+    }
+    $ds = notion('GET', '/v1/data_sources/' . DS_PAYROLL);
+    $parent = $ds['database_parent'] ?? null;
+    if (!$parent) {
+        $dbId = $ds['parent']['database_id'] ?? '';
+        $db = $dbId ? notion('GET', '/v1/databases/' . $dbId) : [];
+        $parent = $db['parent'] ?? null;
+    }
+    if (($parent['type'] ?? '') !== 'page_id') throw new RuntimeException('Database Payroll tidak berada di dalam halaman Notion; isi config ds_payroll_lembur secara manual.');
+    $db = notion('POST', '/v1/databases', [
+        'parent' => ['type' => 'page_id', 'page_id' => $parent['page_id']],
+        'title' => [['type' => 'text', 'text' => ['content' => 'Payroll Lembur']]],
+        'icon' => ['type' => 'emoji', 'emoji' => '🕘'],
+        'initial_data_source' => ['properties' => [
+            'Nama' => ['title' => (object)[]],
+            'Periode' => ['date' => (object)[]],
+            'Status' => ['select' => ['options' => [['name' => 'Draft', 'color' => 'yellow'], ['name' => 'Final', 'color' => 'green'], ['name' => 'Dibayar', 'color' => 'blue']]]],
+            'Total Lembur' => ['number' => ['format' => 'number_with_commas']],
+            'Jumlah Lembur (kali)' => ['number' => ['format' => 'number']],
+            'Belum Dicek' => ['number' => ['format' => 'number']],
+            'Menunggu ACC' => ['number' => ['format' => 'number']],
+            'File Rekap' => ['files' => (object)[]],
+            'Diperbarui' => ['rich_text' => (object)[]],
+            'Catatan' => ['rich_text' => (object)[]],
+        ]],
+    ]);
+    $dsId = $db['data_sources'][0]['id'] ?? '';
+    if ($dsId === '') throw new RuntimeException('Gagal membuat database Payroll Lembur di Notion.');
+    jput('payroll_lembur.json', ['db' => $db['id'], 'ds' => $dsId, 'at' => date('Y-m-d H:i')]);
+    return $dsId;
 }
 
 /* ---------------- Payroll / slip gaji ---------------- */
@@ -862,6 +934,42 @@ try {
             foreach ($rows as $x) { $d = $x['properties']['Tanggal']['date']['start'] ?? ''; if ($d !== '' && $d < $mulai) $mulai = $d; }
             out(['ok' => true, 'bulan' => $bln, 'label' => $label, 'mulai' => $mulai, 'akhir' => tutupBuku($y, $mo), 'rows' => $per]);
 
+        case 'lembur_xlsx':
+        case 'lembur_notion':
+            if (!isHrd($k) && !isDir($k)) fail('Khusus HRD / Direktur.');
+            $bln = p('bulan', substr(bulanLembur($today), 0, 7));
+            $d = rekapLemburData($bln);
+            $ring = rekapLemburRingkas($d);
+            $bin = rekapLemburXlsx($d);
+            $fname = 'Rekap Lembur ' . $d['judul'] . ' (' . date('d-m-Y', strtotime($d['mulai'])) . ' sd ' . date('d-m-Y', strtotime($d['akhir'])) . ').xlsx';
+            $xmime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            $info = ['ok' => true, 'judul' => $d['judul'], 'mulai' => $d['mulai'], 'akhir' => $d['akhir'], 'total' => $ring['total'], 'kali' => $ring['kali'],
+                'belum' => $ring['belum'], 'tunggu' => $ring['tunggu'], 'nama' => $fname];
+            if ($action === 'lembur_xlsx') {
+                $fid = simpanFile($bin, $fname, $xmime, 1800, 'rekap');
+                out($info + ['url' => fileUrl($fid)]);
+            }
+            $pl = payrollLemburDs();
+            $judul = 'Payroll Lembur ' . $d['judul'];
+            $ex = notion('POST', '/v1/data_sources/' . $pl . '/query', ['filter' => ['property' => 'Nama', 'title' => ['equals' => $judul]], 'page_size' => 1]);
+            $old = $ex['results'][0] ?? null;
+            if ($old && sel($old, 'Status') === 'Final') fail("$judul sudah berstatus Final di Notion. Ubah Status ke Draft dulu bila ingin diperbarui.");
+            $up = notionUpload($bin, $fname, $xmime);
+            $props = [
+                'Nama' => ['title' => [['text' => ['content' => $judul]]]],
+                'Periode' => ['date' => ['start' => $d['mulai'], 'end' => $d['akhir']]],
+                'Total Lembur' => ['number' => round($ring['total'])],
+                'Jumlah Lembur (kali)' => ['number' => $ring['kali']],
+                'Belum Dicek' => ['number' => $ring['belum']],
+                'Menunggu ACC' => ['number' => $ring['tunggu']],
+                'File Rekap' => ['files' => [['type' => 'file_upload', 'file_upload' => ['id' => $up], 'name' => $fname]]],
+                'Diperbarui' => rt('Dari aplikasi oleh ' . $nama . ', ' . date('d/m/Y H:i')),
+            ];
+            if ($old) { notion('PATCH', '/v1/pages/' . $old['id'], ['properties' => $props]); $page = $old; }
+            else { $props['Status'] = ['select' => ['name' => 'Draft']]; $page = notion('POST', '/v1/pages', ['parent' => ['type' => 'data_source_id', 'data_source_id' => $pl], 'properties' => $props]); }
+            out($info + ['notion' => $page['url'] ?? ('https://www.notion.so/' . str_replace('-', '', $page['id'])), 'baru' => $old ? 0 : 1,
+                'msg' => ($old ? 'Diperbarui: ' : 'Tersimpan: ') . $judul . ' (Draft) di Notion.']);
+
         case 'rekap':
             if (!chk($k, 'Akses Rekap Absen') && !chk($k, 'Approver Lembur')) fail('Anda tidak punya akses rekap.');
             $tgl = p('tgl', $today);
@@ -1056,7 +1164,8 @@ try {
         case 'info_list':
             $all = array_values(array_filter(jget('pengumuman.json'), fn($x) => ($x['sampai'] ?? '') === '' || $x['sampai'] >= $today));
             usort($all, fn($a, $b) => strcmp($b['at'], $a['at']));
-            out(['ok' => true, 'rows' => array_slice($all, 0, 10), 'boleh' => (isHrd($k) || isDir($k)) ? 1 : 0]);
+            $all = array_map(function ($x) { if (!empty($x['lamp']['fid'])) $x['lamp']['url'] = fileUrl($x['lamp']['fid']); unset($x['lamp']['fid']); return $x; }, array_slice($all, 0, 10));
+            out(['ok' => true, 'rows' => $all, 'boleh' => (isHrd($k) || isDir($k)) ? 1 : 0]);
 
         case 'info_tambah':
             if (!isHrd($k) && !isDir($k)) fail('Khusus HRD / Direktur.');
@@ -1064,14 +1173,35 @@ try {
             $sampai = p('sampai');
             if (mb_strlen($judul) < 3) fail('Isi judul pengumuman.');
             if ($sampai !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $sampai)) fail('Tanggal tampil sampai tidak valid.');
+            $lamp = null;
+            $fdata = $_POST['fdata'] ?? '';
+            if ($fdata !== '') {
+                $bin = base64_decode($fdata, true);
+                if ($bin === false || $bin === '') fail('Lampiran rusak, coba pilih ulang filenya.');
+                if (strlen($bin) > 8 * 1024 * 1024) fail('Lampiran maksimal 8 MB.');
+                $fname = mb_substr(trim(preg_replace('#[\\\\/:*?"<>|\x00-\x1F]+#u', '_', p('fname'))), 0, 90) ?: 'lampiran';
+                $ext = strtolower(pathinfo($fname, PATHINFO_EXTENSION));
+                $mime = (new finfo(FILEINFO_MIME_TYPE))->buffer($bin) ?: 'application/octet-stream';
+                $ok = ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp',
+                    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'doc' => 'application/msword', 'xls' => 'application/vnd.ms-excel'];
+                if (!isset($ok[$ext])) fail('Lampiran harus PDF, foto (JPG/PNG), Word, Excel, atau PowerPoint.');
+                $isOffice = in_array($ext, ['docx', 'xlsx', 'pptx'], true) ? in_array($mime, ['application/zip', $ok[$ext], 'application/octet-stream'], true)
+                    : (in_array($ext, ['doc', 'xls'], true) ? in_array($mime, ['application/x-ole-storage', 'application/CDFV2', $ok[$ext], 'application/octet-stream', 'application/vnd.ms-office'], true) : $mime === $ok[$ext]);
+                if (!$isOffice) fail('Isi file tidak sesuai dengan jenisnya (.' . $ext . ').');
+                $fid = simpanFile($bin, $fname, $ok[$ext], 0, 'info');
+                $lamp = ['fid' => $fid, 'nama' => $fname, 'size' => strlen($bin), 'ext' => $ext];
+            }
             $all = jget('pengumuman.json');
-            $all[] = ['id' => bin2hex(random_bytes(6)), 'judul' => $judul, 'isi' => $isi, 'sampai' => $sampai, 'oleh' => $nama, 'at' => date('Y-m-d H:i')];
+            $all[] = ['id' => bin2hex(random_bytes(6)), 'judul' => $judul, 'isi' => $isi, 'sampai' => $sampai, 'oleh' => $nama, 'at' => date('Y-m-d H:i'), 'lamp' => $lamp];
             jput('pengumuman.json', array_slice($all, -100));
             out(['ok' => true, 'msg' => 'Pengumuman dipasang.']);
 
         case 'info_hapus':
             if (!isHrd($k) && !isDir($k)) fail('Khusus HRD / Direktur.');
-            jput('pengumuman.json', array_values(array_filter(jget('pengumuman.json'), fn($x) => $x['id'] !== p('iid'))));
+            $all = jget('pengumuman.json');
+            foreach ($all as $x) if ($x['id'] === p('iid') && !empty($x['lamp']['fid'])) hapusFile($x['lamp']['fid']);
+            jput('pengumuman.json', array_values(array_filter($all, fn($x) => $x['id'] !== p('iid'))));
             out(['ok' => true, 'msg' => 'Pengumuman dihapus.']);
 
         /* ---------- Rekap bulanan (Direktur & HRD) ---------- */

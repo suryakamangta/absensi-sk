@@ -94,6 +94,7 @@ nav button{position:relative}
 .err{color:var(--bad);font-size:13px;margin-top:8px;min-height:18px}
 .seg{display:flex;background:var(--bg);border-radius:10px;padding:3px;margin-bottom:10px}.seg button{flex:1;border:0;background:none;padding:8px;border-radius:8px;color:var(--mut);font-weight:700}.seg button.on{background:#fff;color:var(--navy);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .saldo{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.saldo div{background:var(--bg);border-radius:12px;padding:10px 4px}.saldo b{display:block;font-size:24px;color:var(--navy)}.saldo small{color:var(--mut);font-size:11px}
+.info .lamp{display:flex;align-items:center;gap:8px;width:100%;margin:8px 0 4px;padding:9px 10px;border:1px solid #e6cf95;border-radius:10px;background:#fff;color:var(--navy);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}.info .lamp span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.info .lamp small{color:var(--mut);font-weight:500;white-space:nowrap}
 .info{border-left:0;background:#fff8e8;border:1px solid #f3dfae;border-radius:12px;padding:10px 12px;margin-top:8px}.info b{display:block}.info p{margin:4px 0 0;font-size:14px;white-space:pre-line}.info small{color:var(--mut);font-size:11px}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}.kv:last-child{border-bottom:0}.kv span{color:var(--mut)}.kv b{text-align:right;font-weight:600;word-break:break-word}.kv .mini{margin-left:6px}
 .slip{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.slip summary{list-style:none;cursor:pointer;padding:12px;display:flex;justify-content:space-between;gap:8px;align-items:center}.slip summary::-webkit-details-marker{display:none}.slip summary>b{white-space:nowrap}.slip .bd{padding:0 12px 12px}.slip .tot{background:var(--navy);color:#fff;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;margin-top:8px;font-weight:800}
@@ -212,6 +213,12 @@ nav button{position:relative}
         <select id="lbBulan"></select>
         <div class="foot" id="lbPeriode" style="text-align:left;margin:6px 0 0"></div>
         <div style="overflow-x:auto"><table class="sumtb" id="lbSum"></table></div>
+        <div class="hidden" id="lbXlsBox">
+          <div class="sec">Finalisasi periode (Excel)</div>
+          <div class="foot" style="text-align:left;margin:0 0 8px">Rekap absen &amp; lembur periode ini dalam format Excel (bisa diperiksa &amp; dikoreksi). <b>Simpan ke Notion</b> membuat/memperbarui halaman <i>Payroll Lembur</i> berstatus Draft dengan file Excel terlampir.</div>
+          <div class="row2"><button class="btn ghost" id="btnXls">Unduh Excel</button><button class="btn" id="btnXlsNotion">Simpan ke Notion</button></div>
+          <div class="foot" id="lbXlsInfo" style="text-align:left"></div>
+        </div>
       </div>
       <div class="card hidden" id="lbDoneCard">
         <h3>Riwayat keputusan (14 hari terakhir)</h3>
@@ -298,6 +305,9 @@ nav button{position:relative}
         <label for="inJudul">Judul</label><input id="inJudul" maxlength="80" placeholder="Contoh: Libur Natal 25 Desember">
         <label for="inIsi">Isi</label><textarea id="inIsi" maxlength="1000"></textarea>
         <label for="inSampai">Tampil sampai (opsional)</label><input type="date" id="inSampai">
+        <label for="inFile">Lampiran SK / memo / surat (opsional)</label>
+        <input type="file" id="inFile" accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx,.pptx">
+        <div class="foot" style="text-align:left;margin:2px 0 0">PDF, foto, Word, Excel, atau PowerPoint · maks 8 MB. Karyawan hanya bisa membaca &amp; membuka lampiran.</div>
         <div class="err" id="inErr"></div>
         <button class="btn" id="btnInfo">Pasang</button>
         <div class="sec">Pengumuman aktif</div>
@@ -336,7 +346,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.6.1'
+  VERSION: '1.7.0'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -596,16 +606,15 @@ async function loadLembur(){
       $('lbDone').innerHTML = done.length ? done.map(x=>lbCard(x,b.me,false)).join('') : '<div class="empty">Belum ada.</div>';
       setBadge(pend.length);
       $('lbSumCard').classList.remove('hidden'); $('lbDoneCard').classList.remove('hidden');
+      $('lbXlsBox').classList.toggle('hidden', !(S.user.hrd||S.user.appr));
       if(!$('lbBulan').options.length) initBulan();
       loadRingkasan();
     }
   }catch(e){ toast(e.message,'err'); }
 }
 function initBulan(){
-  // periode tutup buku = hari kerja terakhir tiap bulan (seperti rekap Excel)
-  const now=new Date(); let y=now.getFullYear(), m=now.getMonth()+1;
-  const tb=(y,m)=>{ const d=new Date(y,m,0); while(d.getDay()===0||d.getDay()===6) d.setDate(d.getDate()-1); return ymd(d); };
-  if(ymd(now)>tb(y,m)){ m++; if(m>12){m=1;y++;} }
+  // periode lembur berjalan (lihat periodeLembur)
+  let [y,m]=periodeLembur(ymd(new Date())).split('-').map(Number);
   const opts=[]; for(let i=0;i<12;i++){ opts.push(`<option value="${y}-${pad(m)}">${BLN[m-1]} ${y}</option>`); m--; if(m<1){m=12;y--;} if(y<2026||(y===2026&&m<10)) break; }
   $('lbBulan').innerHTML=opts.join(''); $('lbBulan').onchange=loadRingkasan;
 }
@@ -623,6 +632,28 @@ async function loadRingkasan(){
       rows.map(x=>`<tr><td>${esc(x.nama)}${ket(x)?`<br><small style="color:var(--mut)">${ket(x)}</small>`:''}</td><td>${x.Sore||''}</td><td>${x.Malam||''}</td><td>${x.Weekend||''}</td><td>${x.Lembur||''}</td><td>${k(x.transport)}</td><td>${k(x.makan)}</td><td><b>${k(x.total)}</b></td></tr>`).join('')+
       `<tr class="tot"><td>Total</td><td>${tot.Sore}</td><td>${tot.Malam}</td><td>${tot.Weekend}</td><td>${tot.Lembur}</td><td>${k(tot.transport)}</td><td>${k(tot.makan)}</td><td>${k(tot.total)}</td></tr>`;
   }catch(e){ t.innerHTML=`<tr><td class="empty">${esc(e.message)}</td></tr>`; }
+}
+// Buka file/tautan: di aplikasi Android dibuka lewat browser HP (WebView tidak bisa mengunduh).
+function openFile(url){
+  const abs=new URL(url, CFG.HOOK).href;
+  if(window.SKNative){
+    if(SKNative.openUrl){ try{ SKNative.openUrl(abs); return; }catch(e){} }
+    // Alamat dengan "//" tidak dianggap halaman aplikasi oleh APK, jadi dibuka di browser HP.
+    location.href=abs.replace('https://suryakamangta.co.id/absensi-sk/','https://suryakamangta.co.id//absensi-sk/'); return;
+  }
+  window.open(abs,'_blank','noopener');
+}
+async function rekapXls(keNotion){
+  const b=keNotion?$('btnXlsNotion'):$('btnXls'), o=b.textContent, info=$('lbXlsInfo');
+  b.disabled=true; b.innerHTML='<span class="spin"></span> Menyiapkan…'; info.textContent='';
+  try{
+    const r=await api({action:keNotion?'lembur_notion':'lembur_xlsx', id:S.user.id, pin:S.user.pin, bulan:$('lbBulan').value});
+    if(!r.ok) throw new Error(r.msg||'Gagal membuat rekap.');
+    const ket=`Periode ${fmtTgl(r.mulai)} – ${fmtTgl(r.akhir)} · ${r.kali} kali lembur · total ${rupiah(r.total)}`+(r.belum?` · <b style="color:var(--bad)">${r.belum} belum dicek</b>${r.tunggu?` (${r.tunggu} menunggu ACC)`:''}`:' · semua sudah dicek');
+    if(keNotion){ info.innerHTML=esc(r.msg)+'<br>'+ket+`<br><a href="#" id="lbNotionLink">Buka di Notion ›</a>`; $('lbNotionLink').onclick=e=>{e.preventDefault(); openFile(r.notion);}; toast(r.msg,'ok'); }
+    else { info.innerHTML=ket+'<br>File: '+esc(r.nama)+` · <a href="#" id="lbXlsLink">unduh lagi</a> (berlaku 30 menit)`; $('lbXlsLink').onclick=e=>{e.preventDefault(); openFile(r.url);}; openFile(r.url); }
+  }catch(e){ info.textContent=e.message; toast(e.message,'err'); }
+  finally{ b.disabled=false; b.textContent=o; }
 }
 async function putusLembur(pid, keputusan, btn){
   const tipe = ($('tp_'+pid)||{}).value||'auto';
@@ -716,12 +747,16 @@ function syncReminder(r){
 function remToggle(on){ store.set('sk_rem', !!on); try{ SKNative.setReminder(!!on); }catch(e){} toast(on?'Pengingat absen 07:50 dinyalakan.':'Pengingat absen dimatikan.','ok'); }
 
 /* ---------- Pengumuman ---------- */
+let INFO_LAMP={};
 async function loadInfo(){
   try{
     const r=await api({action:'info_list', id:S.user.id, pin:S.user.pin});
     if(!r.ok) return;
     const rows=r.rows||[];
-    const html=rows.map(x=>`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p>${esc(x.isi)}</p>`:''}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
+    const ukuran=n=>n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB';
+    INFO_LAMP={}; rows.forEach(x=>{ if(x.lamp&&x.lamp.url) INFO_LAMP[x.id]=x.lamp.url; });
+    const lamp=x=>x.lamp&&x.lamp.url?`<button class="lamp" onclick="openFile(INFO_LAMP['${x.id}'])"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.9-2.9l8.3-8.3"/></svg><span>${esc(x.lamp.nama)}</span><small>${(x.lamp.ext||'').toUpperCase()} · ${ukuran(x.lamp.size||0)}</small></button>`:'';
+    const html=rows.map(x=>`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p>${esc(x.isi)}</p>`:''}${lamp(x)}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
     document.querySelectorAll('.infoCard').forEach(c=>{ c.classList.toggle('hidden', !rows.length); c.querySelector('.infoList').innerHTML=html; });
     if($('inList')) $('inList').innerHTML = rows.length ? rows.map(x=>`<div class="kv"><span>${esc(x.judul)}<br><small>${esc(x.at)}</small></span><b><button class="mini red" onclick="hapusInfo('${x.id}',this)">Hapus</button></b></div>`).join('') : '<div class="empty">Belum ada pengumuman.</div>';
   }catch(e){}
@@ -731,8 +766,17 @@ async function pasangInfo(){
   const judul=$('inJudul').value.trim(), isi=$('inIsi').value.trim(), sampai=$('inSampai').value;
   if(judul.length<3) return err.textContent='Isi judul pengumuman.';
   const b=$('btnInfo'); b.disabled=true; b.innerHTML='<span class="spin"></span>';
-  try{ const r=await api({action:'info_tambah', id:S.user.id, pin:S.user.pin, judul, isi, sampai}); if(!r.ok) throw new Error(r.msg);
-    toast(r.msg,'ok'); $('inJudul').value=''; $('inIsi').value=''; $('inSampai').value=''; loadInfo();
+  try{
+    const p={action:'info_tambah', id:S.user.id, pin:S.user.pin, judul, isi, sampai};
+    const f=$('inFile').files[0];
+    if(f){
+      if(f.size>8*1024*1024) throw new Error('Lampiran maksimal 8 MB.');
+      if(!/\.(pdf|jpe?g|png|webp|docx?|xlsx?|pptx)$/i.test(f.name)) throw new Error('Lampiran harus PDF, foto, Word, Excel, atau PowerPoint.');
+      b.innerHTML='<span class="spin"></span> Mengunggah…';
+      p.fname=f.name.slice(-90); p.fdata=(await readFile(f)).split(',')[1];
+    }
+    const r=await api(p); if(!r.ok) throw new Error(r.msg);
+    toast(r.msg,'ok'); $('inJudul').value=''; $('inIsi').value=''; $('inSampai').value=''; $('inFile').value=''; loadInfo();
   }catch(e){ err.textContent=e.message; } finally{ b.disabled=false; b.textContent='Pasang'; }
 }
 async function hapusInfo(iid, btn){
@@ -1000,7 +1044,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   $('btnLogout').onclick=()=>logout();
   $('btnRefresh').onclick=()=>refreshLoc().catch(e=>toast(e.message,'err'));
   $('btnMasuk').onclick=()=>doAbsen('masuk'); $('btnPulang').onclick=()=>doAbsen('pulang');
-  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date()); $('lbTgl').min=[ymd(new Date(Date.now()-40*864e5)),'2026-10-30'].sort()[1]; $('rkTgl').onchange=loadRekap;
+  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('btnXls').onclick=()=>rekapXls(false); $('btnXlsNotion').onclick=()=>rekapXls(true); $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date()); $('lbTgl').min=[ymd(new Date(Date.now()-40*864e5)),'2026-10-30'].sort()[1]; $('rkTgl').onchange=loadRekap;
   const geser=n=>{ const d=new Date(($('rkTgl').value||ymd(new Date()))+'T00:00:00'); d.setDate(d.getDate()+n); if(ymd(d)>ymd(new Date())) return; $('rkTgl').value=ymd(d); loadRekap(); };
   $('segHari').onclick=()=>{ setSeg(false); loadRekap(); }; $('segBulan').onclick=()=>setSeg(true);
   $('btnGaji').onclick=bukaGaji; $('btnPin').onclick=gantiPin; $('btnInfo').onclick=pasangInfo;
