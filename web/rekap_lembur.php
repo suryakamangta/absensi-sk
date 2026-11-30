@@ -249,6 +249,11 @@ final class MiniXlsx
 const RL_HARI = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const RL_BULAN = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
+/** Karyawan yang absennya tidak dimasukkan ke Excel rekap lembur (id Notion tanpa strip). */
+const REKAP_TANPA = [
+    '424a2b015d228176aa2cfcc68010bdbf' => 'Dermawanta',
+    '424a2b015d22819fab22ef6211c7b5c8' => 'Ronald J. M. Dethan',
+];
 function rlQueryAll(string $ds, array $body, int $max = 3000): array
 {
     $all = []; $cursor = null;
@@ -284,6 +289,7 @@ function rekapLemburData(string $bln): array
     $emp = [];
     foreach ($kar as $k) {
         if (chk($k, 'Approver Lembur')) continue; // Direktur tidak absen
+        if (isset(REKAP_TANPA[nid($k['id'])])) continue; // tidak dimasukkan ke Excel rekap (permintaan HRD)
         $pang = txt($k, 'Nama Panggilan');
         $full = txt($k, 'Nama Lengkap');
         $nm = mb_strtoupper($pang !== '' ? $pang : (explode(' ', $full)[0] ?? $full));

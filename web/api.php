@@ -404,6 +404,7 @@ function lemburMenunggu(array $d): array {
         $t = $x['properties']['Tanggal']['date']['start'] ?? '';
         if (sel($x, 'Status Lembur') !== 'Diajukan' || $t === '' || $t > $d['akhir'] || ($t < $d['mulai'] && sel($x, 'Bulan Lembur') !== $d['label'])) continue;
         $kid = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
+        if (isset(REKAP_TANPA[$kid])) continue; // tidak masuk rekap, tidak menghalangi finalisasi
         $out[] = ['t' => $t, 'nama' => $nama[$kid] ?? preg_replace('/\s+-\s+\d{4}-\d{2}-\d{2}$/', '', txt($x, 'Judul')), 'kl' => txt($x, 'Keterangan Lembur')];
     }
     usort($out, fn($a, $b) => strcmp($a['t'], $b['t']) ?: strcmp($a['nama'], $b['nama']));
