@@ -140,7 +140,31 @@ function notion(string $method, string $path, ?array $body = null): array {
     }
     // Data karyawan berubah lewat aplikasi -> buang cache-nya.
     if ($method === 'PATCH' && preg_match('#^/v1/pages/([0-9a-fA-F-]{32,36})$#', $path, $m)) cacheDropPage($m[1]);
+    if (isset($j['results']) && is_array($j['results'])) foreach ($j['results'] as &$pg) normLembur($pg);
+    elseif (($j['object'] ?? '') === 'page') normLembur($j);
+    unset($pg);
     return $j;
+}
+/**
+ * Persetujuan lembur langsung di Notion (centang "Disetujui Direktur", mis. proses mundur) dibaca sama dengan ACC dari aplikasi:
+ * Status Lembur -> Disetujui, Tipe dari formula "Jenis Lembur", Nominal dari formula "Nominal Lembur Disetujui".
+ * Hanya mengubah data yang dibaca aplikasi, tidak menulis ke Notion.
+ */
+function normLembur(array &$pg): void {
+    if (!isset($pg['properties']['Disetujui Direktur']) || !chk($pg, 'Disetujui Direktur')) return;
+    $st = sel($pg, 'Status Lembur');
+    if ($st !== '' && $st !== 'Diajukan') return;
+    $P = &$pg['properties'];
+    $P['Status Lembur'] = ['type' => 'select', 'select' => ['name' => 'Disetujui']];
+    if (sel($pg, 'Tipe Lembur') === '') {
+        $jl = trim((string)($P['Jenis Lembur']['formula']['string'] ?? ''));
+        if ($jl !== '') $P['Tipe Lembur'] = ['type' => 'select', 'select' => ['name' => $jl]];
+    }
+    if (($P['Nominal Lembur']['number'] ?? null) === null) {
+        $nd = $P['Nominal Lembur Disetujui']['formula']['number'] ?? null;
+        if ($nd !== null) $P['Nominal Lembur'] = ['type' => 'number', 'number' => $nd];
+    }
+    if (txt($pg, 'Approval Lembur') === '') $P['Approval Lembur'] = ['type' => 'rich_text', 'rich_text' => [['plain_text' => 'Disetujui Direktur (di Notion)']]];
 }
 
 /* ---------------- Cache singkat (mengurangi panggilan ke Notion) ---------------- */
@@ -409,7 +433,7 @@ function pendingCount(): int {
     $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
         'filter' => ['property' => 'Status Lembur', 'select' => ['equals' => 'Diajukan']], 'page_size' => 100,
     ]);
-    return count($r['results'] ?? []);
+    return count(array_filter($r['results'] ?? [], fn($x) => sel($x, 'Status Lembur') === 'Diajukan'));
 }
 
 /* ---------------- Data lokal (pengumuman, permintaan ubah data, cache) di folder data/ ---------------- */
@@ -863,7 +887,10 @@ try {
             $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
                 'filter' => ['and' => [
                     ['property' => 'Karyawan', 'relation' => ['contains' => $kid]],
-                    ['property' => 'Status Lembur', 'select' => ['is_not_empty' => true]],
+                    ['or' => [
+                        ['property' => 'Status Lembur', 'select' => ['is_not_empty' => true]],
+                        ['property' => 'Disetujui Direktur', 'checkbox' => ['equals' => true]],
+                    ]],
                 ]],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']],
                 'page_size' => 100,
@@ -902,11 +929,13 @@ try {
                     ['or' => [
                         ['property' => 'Status Lembur', 'select' => ['equals' => 'Disetujui']],
                         ['property' => 'Status Lembur', 'select' => ['equals' => 'Ditolak']],
+                        ['property' => 'Disetujui Direktur', 'checkbox' => ['equals' => true]],
                     ]],
                     ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime('-14 days'))]],
                 ]],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']], 'page_size' => 60,
             ]);
+            $pend = array_values(array_filter($pend, fn($x) => sel($x, 'Status Lembur') === 'Diajukan')); // yang sudah dicentang di Notion tidak menunggu lagi
             out(['ok' => true, 'me' => $kid, 'appr' => chk($k, 'Approver Lembur') ? 1 : 0, 'pending' => array_map('lemburOut', $pend), 'done' => array_map('lemburOut', $done['results'] ?? [])]);
 
         case 'lembur_putus':
