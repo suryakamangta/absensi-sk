@@ -262,6 +262,7 @@ function rowOut(array $x, bool $withKaryawan = false): array {
         'lm' => (string)(num($x, 'Makan Lembur') ?? ''),
         'kl' => txt($x, 'Keterangan Lembur'),
         'ap' => txt($x, 'Approval Lembur'),
+        'bl' => substr(sel($x, 'Bulan Lembur'), 0, 7), // periode pembayaran lembur (YYYY-MM)
     ];
     if ($withKaryawan) $o['id'] = $x['properties']['Karyawan']['relation'][0]['id'] ?? '';
     return $o;
@@ -365,6 +366,24 @@ function potensiLembur(array $row, bool $batas = true): ?array {
         $alasan = 'Pulang ' . sprintf('%d jam %d menit', intdiv($lewat, 60), $lewat % 60) . ' setelah jam pulang';
     }
     return ['t' => $tgl, 'm' => $m, 'k' => $k, 'lebih' => $lebih, 'why' => $alasan, 'tp' => tipeOtomatis($tgl, $k), 'pid' => $row['id']];
+}
+/** Pengajuan lembur yang masih 'Diajukan' dan masuk periode rekap $d (tanggal dalam periode, atau susulan ber-Bulan Lembur periode ini). */
+function lemburMenunggu(array $d): array {
+    $nama = [];
+    foreach (query(DS_KARYAWAN, ['page_size' => 100]) as $k) $nama[nid($k['id'])] = txt($k, 'Nama Lengkap');
+    $rows = query(DS_ABSENSI, ['filter' => ['and' => [
+        ['property' => 'Status Lembur', 'select' => ['equals' => 'Diajukan']],
+        ['property' => 'Tanggal', 'date' => ['on_or_before' => $d['akhir']]],
+    ]], 'page_size' => 100]);
+    $out = [];
+    foreach ($rows as $x) {
+        $t = $x['properties']['Tanggal']['date']['start'] ?? '';
+        if (sel($x, 'Status Lembur') !== 'Diajukan' || $t === '' || $t > $d['akhir'] || ($t < $d['mulai'] && sel($x, 'Bulan Lembur') !== $d['label'])) continue;
+        $kid = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
+        $out[] = ['t' => $t, 'nama' => $nama[$kid] ?? preg_replace('/\s+-\s+\d{4}-\d{2}-\d{2}$/', '', txt($x, 'Judul')), 'kl' => txt($x, 'Keterangan Lembur')];
+    }
+    usort($out, fn($a, $b) => strcmp($a['t'], $b['t']) ?: strcmp($a['nama'], $b['nama']));
+    return $out;
 }
 function lemburOut(array $x): array {
     $o = rowOut($x, true);
@@ -953,6 +972,7 @@ try {
 
         case 'lembur_xlsx':
         case 'lembur_notion':
+            // Finalisasi (Simpan ke Notion) diblokir selama masih ada pengajuan lembur periode ini yang belum diputuskan Direktur.
             if (!isHrd($k) && !isDir($k)) fail('Khusus HRD / Direktur.');
             $bln = p('bulan', substr(bulanLembur($today), 0, 7));
             $d = rekapLemburData($bln);
@@ -960,8 +980,13 @@ try {
             $bin = rekapLemburXlsx($d);
             $fname = 'Rekap Lembur ' . $d['judul'] . ' (' . date('d-m-Y', strtotime($d['mulai'])) . ' sd ' . date('d-m-Y', strtotime($d['akhir'])) . ').xlsx';
             $xmime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            $tl = lemburMenunggu($d);
             $info = ['ok' => true, 'judul' => $d['judul'], 'mulai' => $d['mulai'], 'akhir' => $d['akhir'], 'total' => $ring['total'], 'kali' => $ring['kali'],
-                'belum' => $ring['belum'], 'tunggu' => $ring['tunggu'], 'nama' => $fname];
+                'belum' => $ring['belum'], 'tunggu' => count($tl), 'tunggu_list' => $tl, 'nama' => $fname];
+            if ($action === 'lembur_notion' && $tl) {
+                out(['ok' => false, 'blokir' => 1, 'tunggu_list' => $tl, 'judul' => $d['judul'],
+                    'msg' => 'Finalisasi belum bisa diproses: masih ada ' . count($tl) . ' pengajuan lembur periode ' . $d['judul'] . ' yang belum di-approve / ditolak Pak Richard. Tanyakan ke Pak Richard dulu, lalu ulangi Simpan ke Notion.']);
+            }
             if ($action === 'lembur_xlsx') {
                 $fid = simpanFile($bin, $fname, $xmime, 1800, 'rekap');
                 out($info + ['url' => fileUrl($fid)]);

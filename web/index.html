@@ -215,7 +215,7 @@ nav button{position:relative}
         <div style="overflow-x:auto"><table class="sumtb" id="lbSum"></table></div>
         <div class="hidden" id="lbXlsBox">
           <div class="sec">Finalisasi periode (Excel)</div>
-          <div class="foot" style="text-align:left;margin:0 0 8px">Rekap absen &amp; lembur periode ini dalam format Excel (bisa diperiksa &amp; dikoreksi). <b>Simpan ke Notion</b> membuat/memperbarui halaman <i>Payroll Lembur</i> berstatus Draft dengan file Excel terlampir.</div>
+          <div class="foot" style="text-align:left;margin:0 0 8px">Rekap absen &amp; lembur periode ini dalam format Excel (bisa diperiksa &amp; dikoreksi). <b>Simpan ke Notion</b> membuat/memperbarui halaman <i>Payroll Lembur</i> berstatus Draft dengan file Excel terlampir. <b>Simpan ke Notion tidak bisa diproses selama masih ada pengajuan lembur yang belum di-approve / ditolak Pak Richard.</b></div>
           <div class="row2"><button class="btn ghost" id="btnXls">Unduh Excel</button><button class="btn" id="btnXlsNotion">Simpan ke Notion</button></div>
           <div class="foot" id="lbXlsInfo" style="text-align:left"></div>
         </div>
@@ -223,6 +223,11 @@ nav button{position:relative}
       <div class="card hidden" id="lbDoneCard">
         <h3>Riwayat keputusan (14 hari terakhir)</h3>
         <div id="lbDone"></div>
+      </div>
+      <div class="card hidden" id="lbAccCard">
+        <h3>Lembur disetujui Pak Richard <span class="tag ok" id="lbAccN">0</span></h3>
+        <div class="foot" style="text-align:left;margin:0 0 4px" id="lbAccInfo">-</div>
+        <div class="list" id="lbAcc"></div>
       </div>
       <div class="card hidden" id="lbPotCard">
         <h3>Potensi lembur belum diajukan <span class="tag warn" id="lbPotN">0</span></h3>
@@ -347,7 +352,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.7.2'
+  VERSION: '1.7.4'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -503,6 +508,8 @@ function periodeLembur(t){ let [y,m]=t.split('-').map(Number); const d=new Date(
 // Lama kerja dari jam masuk s/d jam pulang (lewat tengah malam dihitung +24 jam). '' jika salah satu kosong.
 function durasi(m,k){ const t=v=>{const a=/^(\d{1,2}):(\d{2})/.exec(v||''); return a?(+a[1])*60+(+a[2]):null;}; const a=t(m), b=t(k); if(a===null||b===null) return ''; let d=b-a; if(d<0) d+=1440; return `${Math.floor(d/60)} jam ${d%60} menit`; }
 function pulangAwal(x){ if(!x.k||!x.m||!x.t) return false; const d=new Date(x.t+'T00:00:00').getDay(); return d>0&&d<6&&x.k>='05:00'&&x.k<CFG.JAM_PULANG; }
+// Ringkas catatan approval: "Disetujui oleh X, 30/11/2026 17:02 via App · tipe otomatis" -> "Disetujui Pak Richard 30/11 17:02".
+function apInfo(x){ if(!x||!x.ap||(x.st!=='Disetujui'&&x.st!=='Ditolak')) return ''; const m=/(Disetujui|Ditolak) oleh ([^,]+),\s*(\d{1,2}\/\d{1,2})\/\d{4}\s+(\d{1,2}:\d{2})/.exec(x.ap); if(!m) return ''; const n=/Richard/i.test(m[2])?'Pak Richard':m[2].split(' ')[0]; const c=/\|\s*(.+)$/.exec(x.ap); return `${m[1]} ${n} ${m[3]} ${m[4]}`+(c?` · "${c[1]}"`:''); }
 function lbTag(x){
   if(x.st==='Diajukan') return '<span class="tag warn">Lembur diajukan</span>';
   if(x.st==='Disetujui') return `<span class="tag ok">Lembur ✓ ${esc(x.tp)}</span>`;
@@ -601,10 +608,17 @@ async function loadLembur(){
     const [a,b]=await Promise.all(jobs);
     if(!a.ok){ if(/PIN/.test(a.msg||'')) return logout(a.msg); throw new Error(a.msg); }
     const rows=(a.rows||[]).filter(x=>x&&x.t);
-    const itemLb=x=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small>${lbTag(x)} <span style="font-variant-numeric:tabular-nums">🕘 ${x.m||'--:--'} → ${x.k||'--:--'}</span>${durasi(x.m,x.k)?`<br><span class="dur">⏱ ${durasi(x.m,x.k)}</span>`:''}${x.kl?'<br>'+esc(x.kl):''}</small></div><div class="r">${x.st==='Diajukan'&&x.pid?`<button class="mini red" onclick="batalLembur('${x.pid}',this)">Batalkan</button>`:x.st==='Disetujui'&&x.nm!==''?rupiah(x.nm)+(x.lt!==''?`<br><small style="color:var(--mut)">T ${rupiah(x.lt)} + M ${rupiah(x.lm)}</small>`:''):(x.m||'--:--')+' → '+(x.k||'--:--')}</div></div>`;
+    const itemLb=x=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small>${lbTag(x)} <span style="font-variant-numeric:tabular-nums">🕘 ${x.m||'--:--'} → ${x.k||'--:--'}</span>${durasi(x.m,x.k)?`<br><span class="dur">⏱ ${durasi(x.m,x.k)}</span>`:''}${x.kl?'<br>'+esc(x.kl):''}${apInfo(x)?`<br><span class="dur">${esc(apInfo(x))}</span>`:''}</small></div><div class="r">${x.st==='Diajukan'&&x.pid?`<button class="mini red" onclick="batalLembur('${x.pid}',this)">Batalkan</button>`:x.st==='Disetujui'&&x.nm!==''?rupiah(x.nm)+(x.lt!==''?`<br><small style="color:var(--mut)">T ${rupiah(x.lt)} + M ${rupiah(x.lm)}</small>`:''):(x.m||'--:--')+' → '+(x.k||'--:--')}</div></div>`;
     // Kelompokkan per periode lembur (tutup buku hari kerja terakhir tiap bulan, sama dengan ringkasan & payroll).
-    const grp={}; rows.forEach(x=>{ const p=periodeLembur(x.t); (grp[p]=grp[p]||[]).push(x); });
+    // Periode = Bulan Lembur dari Notion (lembur susulan ikut periode pembayarannya), selain itu dari tanggal.
+    const grp={}; rows.forEach(x=>{ const p=x.bl||periodeLembur(x.t); (grp[p]=grp[p]||[]).push(x); });
     const now=periodeLembur(ymd(new Date()));
+    // Kartu ringkas: lembur yang sudah disetujui Direktur di periode berjalan.
+    const acc=(grp[now]||[]).filter(x=>x.st==='Disetujui').sort((a,b)=>b.t.localeCompare(a.t)), [ny,nm]=now.split('-').map(Number);
+    const accTot=acc.reduce((a,x)=>a+(+x.nm||0),0);
+    $('lbAccCard').classList.toggle('hidden', dir||!acc.length); $('lbAccN').textContent=acc.length;
+    $('lbAccInfo').innerHTML=`Periode ${BLN[nm-1]} ${ny} · total <b>${rupiah(accTot)}</b> · dibayar bersama gaji periode ini.`;
+    $('lbAcc').innerHTML=acc.map(x=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small><span class="tag ok">✓ ${esc(x.tp||'Lembur')}</span>${periodeLembur(x.t)!==now?' <span class="tag blue">Susulan</span>':''} <span style="font-variant-numeric:tabular-nums">🕘 ${x.m||'--:--'} → ${x.k||'--:--'}</span>${apInfo(x)?`<br><span class="dur">${esc(apInfo(x))}</span>`:''}</small></div><div class="r">${x.nm!==''?rupiah(x.nm):'-'}</div></div>`).join('');
     $('lbSaya').innerHTML = rows.length ? Object.keys(grp).sort().reverse().map(p=>{ const xs=grp[p], [y,m]=p.split('-').map(Number);
       const ok=xs.filter(x=>x.st==='Disetujui'), tot=ok.reduce((a,x)=>a+(+x.nm||0),0), mg=xs.filter(x=>x.st==='Diajukan').length;
       const info=[`${xs.length} pengajuan`, ok.length?`${ok.length} disetujui · ${rupiah(tot)}`:'', mg?`${mg} menunggu`:''].filter(Boolean).join(' · ');
@@ -656,15 +670,22 @@ function openFile(url){
   }
   window.open(abs,'_blank','noopener');
 }
+// Daftar pengajuan lembur yang belum diputuskan Direktur + tombol kirim pengingat (WhatsApp) untuk HRD.
+function tungguHtml(r, blokir){
+  const xs=r.tunggu_list||[]; if(!xs.length) return '';
+  const pesan=`Pak Richard, mohon approve / tolak pengajuan lembur berikut di aplikasi Absensi SK agar rekap lembur periode ${r.judul||''} bisa difinalisasi:\n`+xs.map((x,i)=>`${i+1}. ${x.nama} - ${fmtTgl(x.t)}${x.kl?' ('+x.kl+')':''}`).join('\n')+'\nTerima kasih.';
+  return `<div style="border:1px solid var(--bad);border-radius:10px;padding:10px;margin:8px 0;color:var(--txt,inherit)"><b style="color:var(--bad)">${blokir?'⛔ Finalisasi belum bisa diproses':'⚠️ Belum bisa difinalisasi'}</b><br>${xs.length} pengajuan lembur belum di-approve / ditolak Pak Richard. Tanyakan ke Pak Richard dulu, lalu ulangi <b>Simpan ke Notion</b>:<ol style="margin:6px 0 6px 18px;padding:0">${xs.map(x=>`<li>${esc(x.nama)} — ${fmtTgl(x.t)}${x.kl?` <small style="color:var(--mut)">(${esc(x.kl)})</small>`:''}</li>`).join('')}</ol><a href="#" class="btn ghost" style="display:block;text-align:center;text-decoration:none" onclick="event.preventDefault();openFile('https://wa.me/?text='+encodeURIComponent(${esc(JSON.stringify(pesan))}))">Kirim pengingat ke Pak Richard (WhatsApp)</a></div>`;
+}
 async function rekapXls(keNotion){
   const b=keNotion?$('btnXlsNotion'):$('btnXls'), o=b.textContent, info=$('lbXlsInfo');
   b.disabled=true; b.innerHTML='<span class="spin"></span> Menyiapkan…'; info.textContent='';
   try{
     const r=await api({action:keNotion?'lembur_notion':'lembur_xlsx', id:S.user.id, pin:S.user.pin, bulan:$('lbBulan').value});
+    if(r.blokir){ info.innerHTML=tungguHtml(r, true); toast('Finalisasi belum bisa: masih ada pengajuan menunggu ACC.','err'); return; }
     if(!r.ok) throw new Error(r.msg||'Gagal membuat rekap.');
     const ket=`Periode ${fmtTgl(r.mulai)} – ${fmtTgl(r.akhir)} · ${r.kali} kali lembur · total ${rupiah(r.total)}`+(r.belum?` · <b style="color:var(--bad)">${r.belum} belum dicek</b>${r.tunggu?` (${r.tunggu} menunggu ACC)`:''}`:' · semua sudah dicek');
     if(keNotion){ info.innerHTML=esc(r.msg)+'<br>'+ket+`<br><a href="#" id="lbNotionLink">Buka di Notion ›</a>`; $('lbNotionLink').onclick=e=>{e.preventDefault(); openFile(r.notion);}; toast(r.msg,'ok'); }
-    else { info.innerHTML=ket+'<br>File: '+esc(r.nama)+` · <a href="#" id="lbXlsLink">unduh lagi</a> (berlaku 30 menit)`; $('lbXlsLink').onclick=e=>{e.preventDefault(); openFile(r.url);}; openFile(r.url); }
+    else { info.innerHTML=ket+(r.tunggu_list&&r.tunggu_list.length?'<br>'+tungguHtml(r,false):'')+'<br>File: '+esc(r.nama)+` · <a href="#" id="lbXlsLink">unduh lagi</a> (berlaku 30 menit)`; $('lbXlsLink').onclick=e=>{e.preventDefault(); openFile(r.url);}; openFile(r.url); }
   }catch(e){ info.textContent=e.message; toast(e.message,'err'); }
   finally{ b.disabled=false; b.textContent=o; }
 }
