@@ -307,7 +307,8 @@ function tipeOtomatis(string $tgl, string $jamKeluar, bool $flat = false): strin
 }
 /** Tipe + penggantian transport & makan lembur dari tarif karyawan. t/m = null jika tarif belum diisi. */
 function tarifLembur(string $karyawanId, string $tgl, string $jamKeluar, string $pilih = 'auto'): array {
-    $k = notion('GET', "/v1/pages/$karyawanId");
+    static $pc = [];
+    $k = $pc[nid($karyawanId)] ??= notion('GET', "/v1/pages/$karyawanId");
     $flat = chk($k, 'Lembur Flat');
     $auto = !in_array($pilih, TIPE_LEMBUR, true);
     $tp = $auto ? tipeOtomatis($tgl, $jamKeluar, $flat) : $pilih;
@@ -349,6 +350,7 @@ function bulanLemburAjuan(string $tgl, string $today): string {
     return strcmp(substr($a, 0, 7), substr($b, 0, 7)) < 0 ? $b : $a;
 }
 const LEMBUR_MUNDUR_HARI = 40;
+const RIWAYAT_LEMBUR_HARI = 40; // riwayat keputusan lembur untuk Direktur/HRD
 const LEMBUR_MULAI = '2026-10-30'; // sebelum ini periode lembur sudah tutup buku & dibayar
 const LEMBUR_MAJU_HARI = 30;          // pengajuan di muka paling jauh 30 hari ke depan
 const LEMBUR_LIBUR_H1 = '2026-12-01'; // mulai tgl ini lembur Sabtu/Minggu/tgl merah wajib diajukan paling lambat H-1
@@ -925,19 +927,20 @@ try {
                 'filter' => ['property' => 'Status Lembur', 'select' => ['equals' => 'Diajukan']],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'ascending']], 'page_size' => 100,
             ]);
-            $done = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
+            $done = query(DS_ABSENSI, [
                 'filter' => ['and' => [
                     ['or' => [
                         ['property' => 'Status Lembur', 'select' => ['equals' => 'Disetujui']],
                         ['property' => 'Status Lembur', 'select' => ['equals' => 'Ditolak']],
                         ['property' => 'Disetujui Direktur', 'checkbox' => ['equals' => true]],
                     ]],
-                    ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime('-14 days'))]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime('-' . RIWAYAT_LEMBUR_HARI . ' days'))]],
                 ]],
-                'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']], 'page_size' => 60,
+                'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']], 'page_size' => 100,
             ]);
             $pend = array_values(array_filter($pend, fn($x) => sel($x, 'Status Lembur') === 'Diajukan')); // yang sudah dicentang di Notion tidak menunggu lagi
-            out(['ok' => true, 'me' => $kid, 'appr' => chk($k, 'Approver Lembur') ? 1 : 0, 'pending' => array_map('lemburOut', $pend), 'done' => array_map('lemburOut', $done['results'] ?? [])]);
+            out(['ok' => true, 'me' => $kid, 'appr' => chk($k, 'Approver Lembur') ? 1 : 0, 'pending' => array_map('lemburOut', $pend), 'hari' => RIWAYAT_LEMBUR_HARI,
+                'done' => array_map('lemburOut', array_values(array_filter($done, fn($x) => in_array(sel($x, 'Status Lembur'), ['Disetujui', 'Ditolak'], true))))]);
 
         case 'lembur_putus':
             if (!chk($k, 'Approver Lembur')) fail('Anda tidak punya akses persetujuan lembur.');
@@ -979,18 +982,33 @@ try {
             if (!preg_match('/^(\d{4})-(\d{2})$/', $bln, $mm)) fail('Bulan tidak valid.');
             $label = sprintf('%s %s', $bln, BLN_ID[(int)$mm[2]]);
             $rows = query(DS_ABSENSI, ['filter' => ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]], 'page_size' => 100]);
+            // ACC lewat centang "Disetujui Direktur" di Notion (tanpa Bulan Lembur): ikut periode tanggalnya.
+            $y0 = (int)$mm[1]; $m0 = (int)$mm[2]; $py0 = $m0 === 1 ? $y0 - 1 : $y0; $pm0 = $m0 === 1 ? 12 : $m0 - 1;
+            $ada = array_flip(array_column($rows, 'id'));
+            foreach (query(DS_ABSENSI, ['filter' => ['and' => [
+                ['property' => 'Disetujui Direktur', 'checkbox' => ['equals' => true]],
+                ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime(tutupBuku($py0, $pm0) . ' +1 day'))]],
+                ['property' => 'Tanggal', 'date' => ['on_or_before' => tutupBuku($y0, $m0)]],
+            ]], 'page_size' => 100]) as $x) {
+                if (!isset($ada[$x['id']]) && sel($x, 'Bulan Lembur') === '') { $rows[] = $x; $ada[$x['id']] = 1; }
+            }
             $per = [];
             foreach ($rows as $x) {
                 $st = sel($x, 'Status Lembur');
                 $nm = lemburOut($x)['nama'];
-                $per[$nm] ??= ['nama' => $nm, 'Sore' => 0, 'Malam' => 0, 'Weekend' => 0, 'Lembur' => 0, 'transport' => 0, 'makan' => 0, 'total' => 0, 'diajukan' => 0, 'ditolak' => 0];
+                $per[$nm] ??= ['nama' => $nm, 'Sore' => 0, 'Malam' => 0, 'Weekend' => 0, 'Lembur' => 0, 'transport' => 0, 'makan' => 0, 'total' => 0, 'diajukan' => 0, 'ditolak' => 0, 'est' => 0];
                 if ($st === 'Disetujui') {
                     $tp = sel($x, 'Tipe Lembur');
                     if (isset($per[$nm][$tp])) $per[$nm][$tp]++;
                     $per[$nm]['transport'] += (float)(num($x, 'Transport Lembur') ?? 0);
                     $per[$nm]['makan'] += (float)(num($x, 'Makan Lembur') ?? 0);
                     $per[$nm]['total'] += (float)(num($x, 'Nominal Lembur') ?? 0);
-                } elseif ($st === 'Diajukan') $per[$nm]['diajukan']++;
+                } elseif ($st === 'Diajukan') {
+                    $per[$nm]['diajukan']++;
+                    // Proyeksi: perkiraan nominal bila disetujui (tipe otomatis dari tanggal & jam pulang).
+                    $own = $x['properties']['Karyawan']['relation'][0]['id'] ?? '';
+                    if ($own !== '') { try { $tr = tarifLembur($own, $x['properties']['Tanggal']['date']['start'] ?? $today, txt($x, 'Jam Keluar')); $per[$nm]['est'] += (float)($tr['t'] ?? 0) + (float)($tr['m'] ?? 0); } catch (Throwable $e) {} }
+                }
                 elseif ($st === 'Ditolak') $per[$nm]['ditolak']++;
             }
             $per = array_values($per);
