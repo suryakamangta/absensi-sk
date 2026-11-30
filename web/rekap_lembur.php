@@ -305,6 +305,16 @@ function rekapLemburData(string $bln): array
         ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]],
         ['property' => 'Tanggal', 'date' => ['before' => $mulai]],
     ]], 'page_size' => 100]);
+    // Pengecualian (LEMBUR_MULAI_KHUSUS, mis. Jefry dari 27 Okt): lembur disetujui sebelum LEMBUR_MULAI yang belum dibayar
+    // ikut sebagai susulan di periode pertama (yang mulai LEMBUR_MULAI), apa pun Bulan Lembur-nya.
+    $khusus = [];
+    if ($mulai === LEMBUR_MULAI) foreach (LEMBUR_MULAI_KHUSUS as $kidK => $tglK) {
+        foreach (rlQueryAll(DS_ABSENSI, ['filter' => ['and' => [
+            ['property' => 'Karyawan', 'relation' => ['contains' => preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', $kidK)]],
+            ['property' => 'Tanggal', 'date' => ['on_or_after' => $tglK]],
+            ['property' => 'Tanggal', 'date' => ['before' => $mulai]],
+        ]], 'page_size' => 100]) as $x) { $khusus[$x['id']] = 1; $sus[] = $x; }
+    }
     $lok = ['Lapangan' => 'LAP', 'WFH' => 'WFH', 'Di Luar Kantor' => 'LUAR', 'Operation Office' => 'OPS'];
     foreach ($abs as $x) {
         $id = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
@@ -328,10 +338,12 @@ function rekapLemburData(string $bln): array
         elseif (potensiLembur($x, false)) $pot = 1;
         $emp[$id]['hari'][$t] = ['m' => $m, 'k' => $k, 'lb' => $lb, 'pot' => $pot, 'ket' => $ket, 'alasan' => txt($x, 'Keterangan Lembur')];
     }
+    $sudah = [];
     foreach ($sus as $x) {
+        if (isset($sudah[$x['id']])) continue; $sudah[$x['id']] = 1;
         $id = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
         $tx = $x['properties']['Tanggal']['date']['start'] ?? '';
-        if (!isset($emp[$id]) || sel($x, 'Status Lembur') !== 'Disetujui' || $tx === '' || $tx >= $mulai || sel($x, 'Bulan Lembur') !== $label) continue;
+        if (!isset($emp[$id]) || sel($x, 'Status Lembur') !== 'Disetujui' || $tx === '' || $tx >= $mulai || (sel($x, 'Bulan Lembur') !== $label && !isset($khusus[$x['id']]))) continue;
         $emp[$id]['susulan'] += (float)(num($x, 'Nominal Lembur') ?? 0);
         $emp[$id]['susulanList'][] = date('j/n', strtotime($x['properties']['Tanggal']['date']['start'] ?? 'now'));
     }

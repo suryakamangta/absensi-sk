@@ -330,9 +330,14 @@ const LEMBUR_LIBUR_H1 = '2026-12-01'; // mulai tgl ini lembur Sabtu/Minggu/tgl m
 function hariLibur(string $tgl): bool { return (int)date('N', strtotime($tgl)) >= 6 || in_array($tgl, LIBUR, true); }
 /** Lembur hari libur yang tanggalnya sudah lewat/hari ini dan wajib diajukan H-1. */
 function liburLewatH1(string $tgl, string $today): bool { return hariLibur($tgl) && $tgl >= LEMBUR_LIBUR_H1 && $tgl <= $today; }
-/** Tanggal paling awal yang masih boleh diajukan lembur: 40 hari ke belakang, tapi tidak sebelum LEMBUR_MULAI. */
-function lemburTglMin(): string {
-    return max(date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days')), LEMBUR_MULAI);
+/** Pengecualian per karyawan (id Notion tanpa strip => tanggal mulai): lembur yang belum dibayar sebelum LEMBUR_MULAI. */
+const LEMBUR_MULAI_KHUSUS = [
+    '424a2b015d2281e0abccc30ada5163f2' => '2026-10-27', // William Jefry Soeparno: lembur 27 Okt belum dibayar
+];
+function lemburMulai(?string $kid = null): string { return LEMBUR_MULAI_KHUSUS[nid((string)$kid)] ?? LEMBUR_MULAI; }
+/** Tanggal paling awal yang masih boleh diajukan lembur: 40 hari ke belakang, tapi tidak sebelum LEMBUR_MULAI (atau tanggal khusus karyawan). */
+function lemburTglMin(?string $kid = null): string {
+    return max(date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days')), lemburMulai($kid));
 }
 function menitJam(string $v): ?int {
     return preg_match('/^(\d{1,2}):(\d{2})/', $v, $m) ? (int)$m[1] * 60 + (int)$m[2] : null;
@@ -342,7 +347,7 @@ function potensiLembur(array $row, bool $batas = true): ?array {
     global $CFG;
     $tgl = $row['properties']['Tanggal']['date']['start'] ?? '';
     if ($tgl === '' || sel($row, 'Status Lembur') !== '') return null;
-    if ($batas && $tgl < lemburTglMin()) return null;
+    if ($batas && $tgl < lemburTglMin($row['properties']['Karyawan']['relation'][0]['id'] ?? null)) return null;
     if ($tgl === date('Y-m-d') && txt($row, 'Jam Keluar') === '') return null; // hari ini: tunggu absen pulang
     $m = txt($row, 'Jam Masuk'); $k = txt($row, 'Jam Keluar');
     $mm = menitJam($m); $mk = menitJam($k);
@@ -787,7 +792,7 @@ try {
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) fail('Tanggal tidak valid.');
             if ($tgl > date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days'))) fail('Pengajuan lembur di muka maksimal ' . LEMBUR_MAJU_HARI . ' hari ke depan.');
             if (liburLewatH1($tgl, $today)) fail('Lembur hari Sabtu/Minggu/tanggal merah wajib diajukan paling lambat H-1 (sehari sebelumnya). Hubungi HRD bila ada lembur mendadak.');
-            if ($tgl < lemburTglMin()) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin())) . ' (maks. ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang).');
+            if ($tgl < lemburTglMin($kid)) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin($kid))) . ' (maks. ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang).');
             $alasan = clean(p('alasan'), 300);
             if (mb_strlen($alasan) < 5) fail('Tulis alasan / pekerjaan lembur (min. 5 huruf).');
             $rencana = p('rencana');
@@ -825,14 +830,14 @@ try {
             $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
                 'filter' => ['and' => [
                     ['property' => 'Karyawan', 'relation' => ['contains' => $kid]],
-                    ['property' => 'Tanggal', 'date' => ['on_or_after' => lemburTglMin()]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_after' => lemburTglMin($kid)]],
                 ]],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']],
                 'page_size' => 100,
             ]);
             $pot = array_values(array_filter(array_map('potensiLembur', $r['results'] ?? [])));
             usort($pot, fn($a, $b) => strcmp($b['t'], $a['t']));
-            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'mulai' => lemburTglMin(), 'maju' => date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days')),
+            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'mulai' => lemburTglMin($kid), 'maju' => date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days')),
                 'libur' => LIBUR, 'h1' => LEMBUR_LIBUR_H1, 'rows' => $pot]);
 
         case 'lembur_saya':
@@ -895,13 +900,15 @@ try {
             $catatan = clean(p('catatan'), 150);
             $tglRow = $row['properties']['Tanggal']['date']['start'] ?? $today;
             $stamp = date('d/m/Y H:i');
+            // Pertahankan Bulan Lembur dari pengajuan (lembur susulan masuk periode saat diajukan, bukan periode tanggalnya).
+            $blnRow = sel($row, 'Bulan Lembur') ?: bulanLemburAjuan($tglRow, $today);
             if ($keputusan === 'tolak') {
                 notion('PATCH', '/v1/pages/' . $row['id'], ['properties' => [
                     'Status Lembur' => ['select' => ['name' => 'Ditolak']],
                     'Nominal Lembur' => ['number' => 0],
                     'Transport Lembur' => ['number' => 0],
                     'Makan Lembur' => ['number' => 0],
-                    'Bulan Lembur' => ['select' => ['name' => bulanLembur($tglRow)]],
+                    'Bulan Lembur' => ['select' => ['name' => $blnRow]],
                     'Approval Lembur' => rt("Ditolak oleh $nama, $stamp via App" . ($catatan !== '' ? " | $catatan" : '')),
                 ]]);
                 out(['ok' => true, 'msg' => 'Lembur ditolak.']);
@@ -910,7 +917,7 @@ try {
             $tr = tarifLembur($owner, $tglRow, txt($row, 'Jam Keluar'), p('tipe', 'auto'));
             $props = propsTarif($tr) + [
                 'Status Lembur' => ['select' => ['name' => 'Disetujui']],
-                'Bulan Lembur' => ['select' => ['name' => bulanLembur($tglRow)]],
+                'Bulan Lembur' => ['select' => ['name' => $blnRow]],
                 'Approval Lembur' => rt("Disetujui oleh $nama, $stamp via App" . ($tr['auto'] ? ' · tipe otomatis' : '') . ($catatan !== '' ? " | $catatan" : '')),
             ];
             notion('PATCH', '/v1/pages/' . $row['id'], ['properties' => $props]);
