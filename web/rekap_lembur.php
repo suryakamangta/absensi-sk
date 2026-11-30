@@ -317,7 +317,9 @@ function rekapLemburData(string $bln): array
         if ($sk !== '' && $sk !== 'Hadir') $ket[] = mb_strtoupper($sk);
         if (isset($lok[sel($x, 'Lokasi Kerja')])) $ket[] = $lok[sel($x, 'Lokasi Kerja')];
         $lb = ''; $pot = 0;
-        if ($st === 'Disetujui') {
+        if ($st === 'Disetujui' && $m === '' && $k === '') {
+            $pot = 1; $ket[] = 'ACC BLM ABSEN'; // disetujui di muka tapi belum/tidak ada absen: cek dulu sebelum dibayar
+        } elseif ($st === 'Disetujui') {
             if ($tp === '' || $tp === 'Lembur') $tp = $tp === 'Lembur' ? 'Sore' : tipeOtomatis($t, $k, $emp[$id]['flat']);
             if ($tp === 'Lembur') $tp = 'Sore';
             $lb = ['Sore' => 'S', 'Malam' => 'M', 'Weekend' => 'W'][$tp] ?? 'S';
@@ -541,7 +543,7 @@ function rekapLemburXlsx(array $d): string
         $f = implode('+', array_map(fn($rr) => $cl . $rr, $totRefs)) ?: '0';
         $X->set($A, $colSum[$k], $rt, ['f' => $f, 'v' => $v], ['b' => true, 'border' => true, 'ha' => 'center', 'va' => 'center'] + ($k === 'tot' ? ['nf' => '#,##0', 'fill' => $KUNING, 'sz' => 11] : []));
     }
-    $X->set($A, $c0, $rt, 'BELUM DICEK = hari biru (pulang ≥ batas / masuk hari libur / pengajuan menunggu ACC) yang belum diisi S/M/W/X — harus 0 sebelum final. Kode keterangan: CUTI/IZIN/SAKIT, ACC? = menunggu Pak Richard, LAP/WFH/LUAR/OPS = lokasi kerja.', ['sz' => 8, 'i' => true, 'wrap' => true]);
+    $X->set($A, $c0, $rt, 'BELUM DICEK = hari biru (pulang ≥ batas / masuk hari libur / pengajuan menunggu ACC) yang belum diisi S/M/W/X — harus 0 sebelum final. Kode keterangan: CUTI/IZIN/SAKIT, ACC? = menunggu Pak Richard, ACC BLM ABSEN = disetujui di muka tapi tidak ada absen, LAP/WFH/LUAR/OPS = lokasi kerja.', ['sz' => 8, 'i' => true, 'wrap' => true]);
     $X->merge($A, $c0, $rt, $cL, $rt + 1);
     $X->freeze($A, 4, 6);
 

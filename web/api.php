@@ -325,6 +325,11 @@ function bulanLemburAjuan(string $tgl, string $today): string {
 }
 const LEMBUR_MUNDUR_HARI = 40;
 const LEMBUR_MULAI = '2026-10-30'; // sebelum ini periode lembur sudah tutup buku & dibayar
+const LEMBUR_MAJU_HARI = 30;          // pengajuan di muka paling jauh 30 hari ke depan
+const LEMBUR_LIBUR_H1 = '2026-12-01'; // mulai tgl ini lembur Sabtu/Minggu/tgl merah wajib diajukan paling lambat H-1
+function hariLibur(string $tgl): bool { return (int)date('N', strtotime($tgl)) >= 6 || in_array($tgl, LIBUR, true); }
+/** Lembur hari libur yang tanggalnya sudah lewat/hari ini dan wajib diajukan H-1. */
+function liburLewatH1(string $tgl, string $today): bool { return hariLibur($tgl) && $tgl >= LEMBUR_LIBUR_H1 && $tgl <= $today; }
 /** Tanggal paling awal yang masih boleh diajukan lembur: 40 hari ke belakang, tapi tidak sebelum LEMBUR_MULAI. */
 function lemburTglMin(): string {
     return max(date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days')), LEMBUR_MULAI);
@@ -343,7 +348,7 @@ function potensiLembur(array $row, bool $batas = true): ?array {
     $mm = menitJam($m); $mk = menitJam($k);
     $libur = (int)date('N', strtotime($tgl)) >= 6 || in_array($tgl, LIBUR, true);
     if ($libur) {
-        if ($mm === null) return null;
+        if ($mm === null || ($batas && liburLewatH1($tgl, date('Y-m-d')))) return null; // wajib H-1: tidak bisa diajukan susulan
         $lebih = $mk === null ? null : (($mk - $mm + 1440) % 1440);
         $alasan = 'Masuk di hari libur';
     } else {
@@ -713,6 +718,7 @@ try {
                         $props['Lokasi Masuk'] = ['url' => $map];
                         $props['Terlambat (menit)'] = ['number' => ($dow === 0 || $dow === 6) ? 0 : max(0, $mins - (int)($CFG['jam_masuk_menit'] ?? 480))];
                         if (sel($row, 'Lokasi Kerja') === '') $props['Lokasi Kerja'] = ['select' => ['name' => $lk]];
+                        if (sel($row, 'Status Kehadiran') === '') $props['Status Kehadiran'] = ['select' => ['name' => 'Hadir']];
                         if (txt($row, 'Keterangan Lokasi') === '') $props['Keterangan Lokasi'] = rt($lok);
                         $msg = "Absen MASUK tercatat pukul $now";
                     } else {
@@ -721,6 +727,7 @@ try {
                 } else {
                     $props['Jam Keluar'] = rt($now);
                     $props['Lokasi Pulang'] = ['url' => $map];
+                    if (sel($row, 'Status Kehadiran') === '') $props['Status Kehadiran'] = ['select' => ['name' => 'Hadir']];
                     if ($lk === 'Di Luar Kantor' && txt($row, 'Keterangan Lokasi') !== 'DI LUAR RADIUS KANTOR') {
                         $props['Keterangan Lokasi'] = rt(txt($row, 'Keterangan Lokasi') . ' / pulang: DI LUAR RADIUS KANTOR');
                     }
@@ -778,7 +785,8 @@ try {
         case 'lembur_ajukan':
             $tgl = p('tgl', $today);
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) fail('Tanggal tidak valid.');
-            if ($tgl > $today) fail('Lembur hanya bisa diajukan untuk hari ini atau hari yang sudah lewat.');
+            if ($tgl > date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days'))) fail('Pengajuan lembur di muka maksimal ' . LEMBUR_MAJU_HARI . ' hari ke depan.');
+            if (liburLewatH1($tgl, $today)) fail('Lembur hari Sabtu/Minggu/tanggal merah wajib diajukan paling lambat H-1 (sehari sebelumnya). Hubungi HRD bila ada lembur mendadak.');
             if ($tgl < lemburTglMin()) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin())) . ' (maks. ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang).');
             $alasan = clean(p('alasan'), 300);
             if (mb_strlen($alasan) < 5) fail('Tulis alasan / pekerjaan lembur (min. 5 huruf).');
@@ -805,11 +813,12 @@ try {
                     'Judul' => ['title' => [['text' => ['content' => "$nama - $tgl"]]]],
                     'Tanggal' => ['date' => ['start' => $tgl]],
                     'Karyawan' => ['relation' => [['id' => $kid]]],
-                    'Status Kehadiran' => ['select' => ['name' => 'Hadir']],
                 ];
+                // Hari ini / hari depan: status kehadiran diisi saat absen masuk (agar tidak terhitung hadir bila batal masuk).
+                if ($tgl < $today) $props['Status Kehadiran'] = ['select' => ['name' => 'Hadir']];
                 notion('POST', '/v1/pages', ['parent' => ['type' => 'data_source_id', 'data_source_id' => DS_ABSENSI], 'properties' => $props]);
             }
-            out(['ok' => true, 'msg' => 'Pengajuan lembur terkirim ke atasan, menunggu persetujuan.']);
+            out(['ok' => true, 'msg' => $tgl > $today ? 'Pengajuan lembur ' . date('d/m', strtotime($tgl)) . ' terkirim (di muka), menunggu persetujuan. Jangan lupa absen masuk & pulang di hari itu.' : 'Pengajuan lembur terkirim ke atasan, menunggu persetujuan.']);
 
         case 'lembur_potensi':
             if (chk($k, 'Approver Lembur')) out(['ok' => true, 'rows' => []]);
@@ -823,7 +832,8 @@ try {
             ]);
             $pot = array_values(array_filter(array_map('potensiLembur', $r['results'] ?? [])));
             usort($pot, fn($a, $b) => strcmp($b['t'], $a['t']));
-            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'mulai' => lemburTglMin(), 'rows' => $pot]);
+            out(['ok' => true, 'hari' => LEMBUR_MUNDUR_HARI, 'mulai' => lemburTglMin(), 'maju' => date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days')),
+                'libur' => LIBUR, 'h1' => LEMBUR_LIBUR_H1, 'rows' => $pot]);
 
         case 'lembur_saya':
             $r = notion('POST', '/v1/data_sources/' . DS_ABSENSI . '/query', [
