@@ -19,3 +19,10 @@ Options -Indexes
   Header always set Permissions-Policy "geolocation=(self), camera=(), microphone=()"
 </IfModule>
 DirectoryIndex index.html
+
+# Halaman aplikasi selalu dicek ulang ke server (agar update langsung terpakai di APK / browser HP)
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|php)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>

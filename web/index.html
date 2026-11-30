@@ -352,7 +352,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.7.4'
+  VERSION: '1.7.5'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -616,8 +616,8 @@ async function loadLembur(){
     // Kartu ringkas: lembur yang sudah disetujui Direktur di periode berjalan.
     const acc=(grp[now]||[]).filter(x=>x.st==='Disetujui').sort((a,b)=>b.t.localeCompare(a.t)), [ny,nm]=now.split('-').map(Number);
     const accTot=acc.reduce((a,x)=>a+(+x.nm||0),0);
-    $('lbAccCard').classList.toggle('hidden', dir||!acc.length); $('lbAccN').textContent=acc.length;
-    $('lbAccInfo').innerHTML=`Periode ${BLN[nm-1]} ${ny} · total <b>${rupiah(accTot)}</b> · dibayar bersama gaji periode ini.`;
+    $('lbAccCard').classList.toggle('hidden', dir); $('lbAccN').textContent=acc.length;
+    $('lbAccInfo').innerHTML=acc.length?`Periode ${BLN[nm-1]} ${ny} · total <b>${rupiah(accTot)}</b> · dibayar bersama gaji periode ini.`:`Periode ${BLN[nm-1]} ${ny}: belum ada lembur yang disetujui Pak Richard.`;
     $('lbAcc').innerHTML=acc.map(x=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small><span class="tag ok">✓ ${esc(x.tp||'Lembur')}</span>${periodeLembur(x.t)!==now?' <span class="tag blue">Susulan</span>':''} <span style="font-variant-numeric:tabular-nums">🕘 ${x.m||'--:--'} → ${x.k||'--:--'}</span>${apInfo(x)?`<br><span class="dur">${esc(apInfo(x))}</span>`:''}</small></div><div class="r">${x.nm!==''?rupiah(x.nm):'-'}</div></div>`).join('');
     $('lbSaya').innerHTML = rows.length ? Object.keys(grp).sort().reverse().map(p=>{ const xs=grp[p], [y,m]=p.split('-').map(Number);
       const ok=xs.filter(x=>x.st==='Disetujui'), tot=ok.reduce((a,x)=>a+(+x.nm||0),0), mg=xs.filter(x=>x.st==='Diajukan').length;
