@@ -295,6 +295,8 @@ function rekapLemburData(string $bln): array
         $nm = mb_strtoupper($pang !== '' ? $pang : (explode(' ', $full)[0] ?? $full));
         $tarif = [];
         foreach (['Sore', 'Malam', 'Weekend'] as $kol) $tarif[$kol] = [(float)(num($k, "Lembur $kol Transport") ?? 0), (float)(num($k, "Lembur $kol Uang Makan") ?? 0)];
+        // Tarif Malam kosong (mis. karyawan Lembur Flat) -> pakai tarif Sore agar tidak terhitung Rp 0.
+        if (array_sum($tarif['Malam']) == 0) $tarif['Malam'] = $tarif['Sore'];
         $emp[nid($k['id'])] = ['nama' => $nm, 'full' => $full, 'flat' => chk($k, 'Lembur Flat'), 'tarif' => $tarif, 'hari' => [], 'susulan' => 0.0, 'susulanList' => []];
     }
     // Nama panggilan dobel -> tambahkan inisial nama belakang agar rumus tarif (cari nama) tetap tepat.
@@ -337,7 +339,7 @@ function rekapLemburData(string $bln): array
             $pot = 1; $ket[] = 'ACC BLM ABSEN'; // disetujui di muka tapi belum/tidak ada absen: cek dulu sebelum dibayar
         } elseif ($st === 'Disetujui') {
             if ($tp === '' || $tp === 'Lembur') $tp = $tp === 'Lembur' ? 'Sore' : tipeOtomatis($t, $k, $emp[$id]['flat']);
-            if ($tp === 'Lembur') $tp = 'Sore';
+            if ($tp === 'Lembur' || ($emp[$id]['flat'] && $tp === 'Malam')) $tp = 'Sore'; // Lembur Flat: hari kerja selalu tarif Sore
             $lb = ['Sore' => 'S', 'Malam' => 'M', 'Weekend' => 'W'][$tp] ?? 'S';
         } elseif ($st === 'Ditolak' || $st === 'Tidak Mengajukan') $lb = 'X';
         elseif ($st === 'Diajukan') { $pot = 1; $ket[] = 'ACC?'; }

@@ -162,6 +162,14 @@ function normLembur(array &$pg): void {
     }
     if (($P['Nominal Lembur']['number'] ?? null) === null) {
         $nd = $P['Nominal Lembur Disetujui']['formula']['number'] ?? null;
+        if (!$nd) {
+            // Formula Notion bernilai 0 (mis. karyawan Lembur Flat / tarif Malam kosong): hitung dari tarif karyawan.
+            $own = $P['Karyawan']['relation'][0]['id'] ?? '';
+            if ($own !== '') try {
+                $tr = tarifLembur($own, $P['Tanggal']['date']['start'] ?? date('Y-m-d'), txt($pg, 'Jam Keluar'), sel($pg, 'Tipe Lembur') ?: 'auto');
+                if ($tr['t'] !== null) { $nd = $tr['t'] + $tr['m']; $P['Tipe Lembur'] = ['type' => 'select', 'select' => ['name' => $tr['tipe']]]; }
+            } catch (Throwable $e) { /* biarkan kosong */ }
+        }
         if ($nd !== null) $P['Nominal Lembur'] = ['type' => 'number', 'number' => $nd];
     }
     if (txt($pg, 'Approval Lembur') === '') $P['Approval Lembur'] = ['type' => 'rich_text', 'rich_text' => [['plain_text' => 'Disetujui Direktur (di Notion)']]];
@@ -317,6 +325,7 @@ function tarifLembur(string $karyawanId, string $tgl, string $jamKeluar, string 
     $kol = $tp === 'Lembur' ? 'Sore' : $tp;
     $t = num($k, "Lembur $kol Transport");
     $m = num($k, "Lembur $kol Uang Makan");
+    if ($t === null && $kol === 'Malam') { $t = num($k, 'Lembur Sore Transport'); $m = num($k, 'Lembur Sore Uang Makan'); } // tarif Malam kosong -> tarif Sore
     return ['tipe' => $tp, 'auto' => $auto, 't' => $t === null ? null : (float)$t, 'm' => $t === null ? null : (float)($m ?? 0)];
 }
 function propsTarif(array $tr): array {
