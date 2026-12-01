@@ -353,7 +353,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.7.9'
+  VERSION: '1.8.0'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -790,7 +790,16 @@ function rentang(a,b){ return !b||a===b ? tglPendek(a) : tglPendek(a)+' – '+tg
 
 /* ---------- Pengingat absen 07:50 (khusus aplikasi Android versi 1.2.0+) ---------- */
 const NATIVE_REM = () => !!(window.SKNative && SKNative.setReminder);
+// Titik absen per karyawan dari database Notion "Lokasi Kerja" (dikirim saat login).
+function setLokasi(list){
+  if(!Array.isArray(list)||!list.length) return;
+  CFG.OFFICES=list.filter(o=>o&&isFinite(o.lat)&&isFinite(o.lng)).map(o=>({name:o.name,lat:+o.lat,lng:+o.lng,r:+o.r||100}));
+  if(S.user){ S.user.lok=CFG.OFFICES; store.set('sk_session',S.user); }
+  $('radInfo').textContent=CFG.OFFICES.map(o=>`${o.name} ${o.r} m`).join(', ')+' · v'+CFG.VERSION;
+  if(S.loc&&S.loc.lat){ const n=nearest(S.loc.lat,S.loc.lng); S.loc={...S.loc, office:n.o, dist:Math.round(n.d), inside:n.d<=n.o.r}; renderLoc(); }
+}
 function syncReminder(r){
+  if(r&&r.lokasi) setLokasi(r.lokasi);
   if(!NATIVE_REM()) return;
   try{
     if(r && r.libur) SKNative.setLibur((r.libur||[]).join(','));
@@ -1039,6 +1048,7 @@ async function doLogin(){
     S.user={id, pin, nama:r.nama, jabatan:r.jabatan, jk:r.jk||'', rekap:!!r.rekap, appr:!!r.appr, lview:!!r.lview, hrd:!!r.hrd};
     store.set('sk_session', S.user); store.set('sk_last_id', id);
     $('inPin').value='';
+    if(r.lokasi) setLokasi(r.lokasi);
     enterApp(r);
   }catch(e){ err.textContent=e.message; }
   finally{ b.disabled=false; b.textContent='Masuk'; }
@@ -1107,7 +1117,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   $('rkPrev').onclick=()=>geser(-1); $('rkNext').onclick=()=>geser(1); $('dirLbGo').onclick=()=>showTab('lembur');
   document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
   const ses=store.get('sk_session');
-  if(ses&&ses.id&&ses.pin){ S.user=ses; enterApp({}); api({action:'login',id:ses.id,pin:ses.pin}).then(r=>{ if(r.ok){ const was=!!S.user.appr; S.user.rekap=!!r.rekap; S.user.appr=!!r.appr; S.user.lview=!!r.lview; S.user.hrd=!!r.hrd; S.user.nama=r.nama; S.user.jk=r.jk||''; setBadge(r.pending||0); store.set('sk_session',S.user); $('uNama').textContent=r.nama; applyRole(); syncReminder(r); if(was!==S.user.appr) enterApp(r);} else logout(r.msg); }).catch(()=>{}); }
+  if(ses&&ses.id&&ses.pin){ S.user=ses; if(ses.lok) setLokasi(ses.lok); enterApp({}); api({action:'login',id:ses.id,pin:ses.pin}).then(r=>{ if(r.ok){ const was=!!S.user.appr; S.user.rekap=!!r.rekap; S.user.appr=!!r.appr; S.user.lview=!!r.lview; S.user.hrd=!!r.hrd; S.user.nama=r.nama; S.user.jk=r.jk||''; setBadge(r.pending||0); store.set('sk_session',S.user); $('uNama').textContent=r.nama; applyRole(); syncReminder(r); if(was!==S.user.appr) enterApp(r);} else logout(r.msg); }).catch(()=>{}); }
   else { $('login').classList.remove('hidden'); loadKaryawan(); }
 });
 </script>

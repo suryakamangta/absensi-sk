@@ -632,6 +632,94 @@ function payrollLemburDs(): string {
     return $dsId;
 }
 
+/* ---------------- Lokasi kerja (titik absen) ---------------- */
+/** Titik absen bawaan bila database Lokasi Kerja belum ada / belum terbaca. */
+const LOKASI_DEFAULT = [['name' => 'Head Office', 'lat' => -6.1153294, 'lng' => 106.8857221, 'r' => 50]];
+/**
+ * Database "Lokasi Kerja" di halaman HRIS (induk yang sama dengan database Karyawan); dibuat otomatis bila belum ada,
+ * berisi Head Office + contoh lokasi baru (koordinat diisi HRD/admin di Notion).
+ */
+function lokasiDs(): string {
+    global $CFG;
+    if (!empty($CFG['ds_lokasi'])) return $CFG['ds_lokasi'];
+    $c = jget('lokasi_kerja.json', null);
+    if (is_array($c) && !empty($c['ds'])) {
+        try { notion('GET', '/v1/data_sources/' . $c['ds']); return $c['ds']; } catch (NotFound $e) { /* dihapus: buat ulang */ }
+    }
+    $ds = notion('GET', '/v1/data_sources/' . DS_KARYAWAN);
+    $parent = $ds['database_parent'] ?? null;
+    if (!$parent) {
+        $dbId = $ds['parent']['database_id'] ?? '';
+        $db = $dbId ? notion('GET', '/v1/databases/' . $dbId) : [];
+        $parent = $db['parent'] ?? null;
+    }
+    if (($parent['type'] ?? '') !== 'page_id') throw new RuntimeException('Database Karyawan tidak berada di halaman HRIS; isi config ds_lokasi manual.');
+    $db = notion('POST', '/v1/databases', [
+        'parent' => ['type' => 'page_id', 'page_id' => $parent['page_id']],
+        'title' => [['type' => 'text', 'text' => ['content' => 'Lokasi Kerja']]],
+        'icon' => ['type' => 'emoji', 'emoji' => '📍'],
+        'initial_data_source' => ['properties' => [
+            'Nama Lokasi' => ['title' => (object)[]],
+            'Aktif' => ['checkbox' => (object)[]],
+            'Koordinat' => ['rich_text' => (object)[]],
+            'Radius (meter)' => ['number' => ['format' => 'number']],
+            'Semua Karyawan' => ['checkbox' => (object)[]],
+            'Karyawan' => ['relation' => ['data_source_id' => DS_KARYAWAN, 'type' => 'single_property', 'single_property' => (object)[]]],
+            'Keterangan' => ['rich_text' => (object)[]],
+        ]],
+    ]);
+    $dsId = $db['data_sources'][0]['id'] ?? '';
+    if ($dsId === '') throw new RuntimeException('Gagal membuat database Lokasi Kerja di Notion.');
+    $ho = LOKASI_DEFAULT[0];
+    $contoh = [
+        [$ho['name'], true, $ho['lat'] . ', ' . $ho['lng'], $ho['r'], true, 'Kantor pusat — berlaku untuk semua karyawan.'],
+        ['Rumah Pak Richard', false, '', 100, false, 'Contoh: driver yang langsung jemput. Isi Koordinat, pilih Karyawan (driver), lalu centang Aktif.'],
+        ['Pelabuhan Tanjung Priok', false, '', 300, false, 'Contoh: tim yang langsung ke pelabuhan. Isi Koordinat, pilih Karyawan, lalu centang Aktif.'],
+    ];
+    foreach ($contoh as [$n, $akt, $ko, $r, $semua, $ket]) {
+        notion('POST', '/v1/pages', ['parent' => ['type' => 'data_source_id', 'data_source_id' => $dsId], 'properties' => [
+            'Nama Lokasi' => ['title' => [['text' => ['content' => $n]]]],
+            'Aktif' => ['checkbox' => $akt], 'Koordinat' => rt($ko), 'Radius (meter)' => ['number' => $r],
+            'Semua Karyawan' => ['checkbox' => $semua], 'Keterangan' => rt($ket),
+        ]]);
+    }
+    jput('lokasi_kerja.json', ['db' => $db['id'], 'ds' => $dsId, 'at' => date('Y-m-d H:i')]);
+    return $dsId;
+}
+/** "lat, lng" (salin dari Google Maps) atau link Google Maps -> [lat, lng] */
+function parseKoordinat(string $s): ?array {
+    if (!preg_match('/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/', $s, $m)) return null;
+    $lat = (float)$m[1]; $lng = (float)$m[2];
+    return (abs($lat) <= 90 && abs($lng) <= 180) ? [$lat, $lng] : null;
+}
+/** Semua lokasi aktif (cache 5 menit). */
+function lokasiSemua(): array {
+    $c = cacheGet('lokasi_kerja', 300);
+    if ($c !== null) return $c;
+    try {
+        $rows = query(lokasiDs(), ['page_size' => 100]);
+    } catch (Throwable $e) { error_log('lokasi kerja: ' . $e->getMessage()); return LOKASI_DEFAULT; }
+    $out = [];
+    foreach ($rows as $x) {
+        if (!chk($x, 'Aktif')) continue;
+        $nm = txt($x, 'Nama Lokasi'); $ko = parseKoordinat(txt($x, 'Koordinat'));
+        if ($nm === '' || !$ko) continue;
+        $out[] = ['name' => clean($nm, 60), 'lat' => $ko[0], 'lng' => $ko[1], 'r' => max(20, (int)(num($x, 'Radius (meter)') ?? 100)),
+            'semua' => chk($x, 'Semua Karyawan') ? 1 : 0, 'k' => array_map(fn($r) => nid($r['id']), $x['properties']['Karyawan']['relation'] ?? [])];
+    }
+    if (!$out) $out = LOKASI_DEFAULT;
+    cachePut('lokasi_kerja', $out);
+    return $out;
+}
+/** Titik absen yang boleh dipakai karyawan ini. */
+function lokasiKaryawan(string $kid): array {
+    $me = nid($kid); $out = [];
+    foreach (lokasiSemua() as $l) {
+        if (!isset($l['semua']) || $l['semua'] || in_array($me, $l['k'] ?? [], true)) $out[] = ['name' => $l['name'], 'lat' => $l['lat'], 'lng' => $l['lng'], 'r' => $l['r']];
+    }
+    return $out ?: array_map(fn($l) => ['name' => $l['name'], 'lat' => $l['lat'], 'lng' => $l['lng'], 'r' => $l['r']], LOKASI_DEFAULT);
+}
+
 /* ---------------- Payroll / slip gaji ---------------- */
 /** Cari database Payroll di Notion (atau pakai config 'ds_payroll'). Harus punya relasi ke Karyawan. */
 function dsPayroll(): array {
@@ -716,7 +804,7 @@ try {
                 'hrd' => chk($k, 'Akses Rekap Absen') ? 1 : 0,
                 'lview' => (chk($k, 'Approver Lembur') || chk($k, 'Akses Rekap Absen')) ? 1 : 0,
                 'pending' => (chk($k, 'Approver Lembur') || chk($k, 'Akses Rekap Absen')) ? pendingCount() : 0,
-                'today' => $today, 'now' => $now, 'libur' => LIBUR,
+                'today' => $today, 'now' => $now, 'libur' => LIBUR, 'lokasi' => lokasiKaryawan($kid),
                 'rows' => array_map('rowOut', $r['results'] ?? []),
             ]);
 
@@ -727,7 +815,8 @@ try {
             if (!in_array($tipe, ['masuk', 'pulang'], true)) fail('Tipe absen tidak dikenal.');
             $lat = (float)p('lat'); $lng = (float)p('lng');
             if (!$lat || !$lng) fail('Lokasi tidak terkirim. Coba lagi.');
-            $lk = in_array(p('lk'), LOKASI_KERJA, true) ? p('lk') : 'Di Luar Kantor';
+            $lkBoleh = array_merge(LOKASI_KERJA, array_column(lokasiKaryawan($kid), 'name'));
+            $lk = in_array(p('lk'), $lkBoleh, true) ? p('lk') : 'Di Luar Kantor';
             $lok = clean(p('lok'), 60);
             $jarak = (int)p('jarak');
             $ket = clean(p('ket'), 150);
