@@ -246,7 +246,7 @@ nav button{position:relative}
         <div class="hint" id="lbHint" style="font-size:12px;margin:6px 0;color:var(--mut)"></div>
         <div class="err" id="lbErr"></div>
         <button class="btn" id="btnLembur">Kirim ke Pak Richard</button>
-        <div class="foot">Bisa diajukan <b>di muka</b> (untuk hari ini / hari berikutnya, maks. 30 hari ke depan) atau susulan. Lembur <b>Sabtu, Minggu & tanggal merah wajib diajukan paling lambat H-1</b>. Lembur dihitung setelah disetujui Pak Richard. Salah isi alasan atau batal lembur? Tekan <b>Batalkan</b> di daftar pengajuan selama belum diputuskan. Jangan lupa absen pulang setelah selesai lembur.</div>
+        <div class="foot">Bisa diajukan <b>di muka</b> (untuk hari ini / hari berikutnya, maks. 30 hari ke depan) atau susulan. <b>Lembur dihitung per bulan (tgl 1 s/d akhir bulan)</b>: lembur bulan lalu hanya bisa diajukan sampai HRD memfinalisasi periode itu, jadi ajukan sebelum akhir bulan. Lembur <b>Sabtu, Minggu & tanggal merah wajib diajukan paling lambat H-1</b>. Lembur dihitung setelah disetujui Pak Richard. Salah isi alasan atau batal lembur? Tekan <b>Batalkan</b> di daftar pengajuan selama belum diputuskan. Jangan lupa absen pulang setelah selesai lembur.</div>
       </div>
       <div class="card" id="lbSayaCard"><h3>Pengajuan lembur saya</h3><div class="list" id="lbSaya"><div class="empty">Memuat…</div></div></div>
     </div>
@@ -353,7 +353,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.1'
+  VERSION: '1.8.3'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -675,9 +675,9 @@ async function loadRingkasan(){
     $('lbPeriode').innerHTML=`Periode ${fmtTgl(r.mulai)} s/d ${fmtTgl(r.akhir)} · tabel = lembur yang sudah disetujui`+
       `<div style="margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--bg)"><b>Proyeksi lembur tim: ${rupiah(tot.total+tot.est)}</b><br><small>Disetujui ${rupiah(tot.total)}`+(tot.diajukan?` + perkiraan ${tot.diajukan} pengajuan menunggu ACC ${rupiah(tot.est)}`:'')+` · belum final, angka akhir mengikuti finalisasi HRD</small></div>`;
     const ket=x=>[x.diajukan?`${x.diajukan} menunggu`:'',x.ditolak?`${x.ditolak} ditolak`:''].filter(Boolean).join(', ');
-    t.innerHTML='<tr><th>Nama</th><th>Sore</th><th>Malam</th><th>Wknd</th><th>Lembur</th><th>Transport</th><th>Makan</th><th>Total</th></tr>'+
-      rows.map(x=>`<tr><td>${esc(x.nama)}${ket(x)?`<br><small style="color:var(--mut)">${ket(x)}</small>`:''}</td><td>${x.Sore||''}</td><td>${x.Malam||''}</td><td>${x.Weekend||''}</td><td>${x.Lembur||''}</td><td>${k(x.transport)}</td><td>${k(x.makan)}</td><td><b>${k(x.total)}</b></td></tr>`).join('')+
-      `<tr class="tot"><td>Total</td><td>${tot.Sore}</td><td>${tot.Malam}</td><td>${tot.Weekend}</td><td>${tot.Lembur}</td><td>${k(tot.transport)}</td><td>${k(tot.makan)}</td><td>${k(tot.total)}</td></tr>`;
+    t.innerHTML='<tr><th>Nama</th><th>Sore</th><th>Malam</th><th>Wknd</th><th>Transport</th><th>Makan</th><th>Total</th></tr>'+
+      rows.map(x=>`<tr><td>${esc(x.nama)}${ket(x)?`<br><small style="color:var(--mut)">${ket(x)}</small>`:''}</td><td>${(+x.Sore||0)+(+x.Lembur||0)||''}</td><td>${x.Malam||''}</td><td>${x.Weekend||''}</td><td>${k(x.transport)}</td><td>${k(x.makan)}</td><td><b>${k(x.total)}</b></td></tr>`).join('')+
+      `<tr class="tot"><td>Total</td><td>${tot.Sore+tot.Lembur}</td><td>${tot.Malam}</td><td>${tot.Weekend}</td><td>${k(tot.transport)}</td><td>${k(tot.makan)}</td><td>${k(tot.total)}</td></tr>`;
   }catch(e){ t.innerHTML=`<tr><td class="empty">${esc(e.message)}</td></tr>`; }
 }
 // Buka file/tautan: di aplikasi Android dibuka lewat browser HP (WebView tidak bisa mengunduh).

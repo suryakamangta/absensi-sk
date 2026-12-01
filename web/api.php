@@ -172,6 +172,16 @@ function normLembur(array &$pg): void {
         }
         if ($nd !== null) $P['Nominal Lembur'] = ['type' => 'number', 'number' => $nd];
     }
+    if (($P['Transport Lembur']['number'] ?? null) === null && ($own = $P['Karyawan']['relation'][0]['id'] ?? '') !== '') {
+        // Rincian transport / uang makan dari tarif karyawan (untuk ringkasan aplikasi).
+        try {
+            $tr = tarifLembur($own, $P['Tanggal']['date']['start'] ?? date('Y-m-d'), txt($pg, 'Jam Keluar'), sel($pg, 'Tipe Lembur') ?: 'auto');
+            if ($tr['t'] !== null && abs(($tr['t'] + $tr['m']) - (float)($P['Nominal Lembur']['number'] ?? 0)) < 1) {
+                $P['Transport Lembur'] = ['type' => 'number', 'number' => $tr['t']];
+                $P['Makan Lembur'] = ['type' => 'number', 'number' => $tr['m']];
+            }
+        } catch (Throwable $e) {}
+    }
     if (txt($pg, 'Approval Lembur') === '') $P['Approval Lembur'] = ['type' => 'rich_text', 'rich_text' => [['plain_text' => 'Disetujui Direktur (di Notion)']]];
 }
 
@@ -353,10 +363,29 @@ function bulanLembur(string $tgl): string {
     if ($tgl > tutupBuku($y, $mo)) { $mo++; if ($mo > 12) { $mo = 1; $y++; } }
     return sprintf('%04d-%02d %s', $y, $mo, BLN_ID[$mo]);
 }
-/** Pengajuan terlambat: bila periode tanggal lembur sudah tutup buku, masuk periode berjalan agar tetap terbayar. */
+/** Pengajuan lembur masuk periode tanggal lemburnya (periode yang sudah final tidak bisa diajukan lagi, lihat lemburTglMin). */
 function bulanLemburAjuan(string $tgl, string $today): string {
-    $a = bulanLembur($tgl); $b = bulanLembur($today);
-    return strcmp(substr($a, 0, 7), substr($b, 0, 7)) < 0 ? $b : $a;
+    return bulanLembur($tgl);
+}
+/** Tanggal awal periode lembur 'YYYY-MM' (sehari setelah tutup buku bulan sebelumnya). */
+function periodeMulai(string $ym): string {
+    $y = (int)substr($ym, 0, 4); $mo = (int)substr($ym, 5, 2);
+    $py = $mo === 1 ? $y - 1 : $y; $pm = $mo === 1 ? 12 : $mo - 1;
+    return date('Y-m-d', strtotime(tutupBuku($py, $pm) . ' +1 day'));
+}
+/** Periode 'YYYY-MM' sudah difinalisasi HRD (halaman Payroll Lembur berstatus Final / Dibayar)? Cache 5 menit. */
+function periodeFinal(string $ym): bool {
+    $c = cacheGet('final_' . $ym, 300);
+    if ($c !== null) return !empty($c['f']);
+    $f = false;
+    try {
+        $mo = (int)substr($ym, 5, 2);
+        $judul = 'Payroll Lembur ' . RL_BULAN[$mo] . ' ' . substr($ym, 0, 4);
+        $r = notion('POST', '/v1/data_sources/' . payrollLemburDs() . '/query', ['filter' => ['property' => 'Nama', 'title' => ['equals' => $judul]], 'page_size' => 1]);
+        $f = in_array(sel($r['results'][0] ?? [], 'Status'), ['Final', 'Dibayar'], true);
+    } catch (Throwable $e) { error_log('periodeFinal: ' . $e->getMessage()); }
+    cachePut('final_' . $ym, ['f' => $f ? 1 : 0]);
+    return $f;
 }
 const LEMBUR_MUNDUR_HARI = 40;
 const RIWAYAT_LEMBUR_HARI = 40; // riwayat keputusan lembur untuk Direktur/HRD
@@ -371,9 +400,20 @@ const LEMBUR_MULAI_KHUSUS = [
     '424a2b015d2281e0abccc30ada5163f2' => '2026-10-27', // William Jefry Soeparno: lembur 27 Okt belum dibayar
 ];
 function lemburMulai(?string $kid = null): string { return LEMBUR_MULAI_KHUSUS[nid((string)$kid)] ?? LEMBUR_MULAI; }
-/** Tanggal paling awal yang masih boleh diajukan lembur: 40 hari ke belakang, tapi tidak sebelum LEMBUR_MULAI (atau tanggal khusus karyawan). */
+/**
+ * Tanggal paling awal yang masih boleh diajukan lembur: periode lembur = 1 bulan (tgl 1 s/d akhir bulan).
+ * Periode bulan lalu masih bisa diajukan selama belum difinalisasi HRD (Payroll Lembur belum Final);
+ * setelah Final, hanya periode berjalan. Tidak sebelum LEMBUR_MULAI (atau tanggal khusus karyawan).
+ */
 function lemburTglMin(?string $kid = null): string {
-    return max(date('Y-m-d', strtotime('-' . LEMBUR_MUNDUR_HARI . ' days')), lemburMulai($kid));
+    $now = substr(bulanLembur(date('Y-m-d')), 0, 7);
+    $y = (int)substr($now, 0, 4); $mo = (int)substr($now, 5, 2);
+    $prev = sprintf('%04d-%02d', $mo === 1 ? $y - 1 : $y, $mo === 1 ? 12 : $mo - 1);
+    $min = periodeFinal($prev) ? periodeMulai($now) : periodeMulai($prev);
+    $lm = lemburMulai($kid);
+    // Tanggal khusus (mis. Jefry) hanya berlaku selama periode pertama belum final.
+    if ($lm < LEMBUR_MULAI) return periodeFinal(substr(bulanLembur(LEMBUR_MULAI), 0, 7)) ? max($min, LEMBUR_MULAI) : min($min, $lm);
+    return max($min, $lm);
 }
 function menitJam(string $v): ?int {
     return preg_match('/^(\d{1,2}):(\d{2})/', $v, $m) ? (int)$m[1] * 60 + (int)$m[2] : null;
@@ -413,8 +453,9 @@ function lemburMenunggu(array $d): array {
     $out = [];
     foreach ($rows as $x) {
         $t = $x['properties']['Tanggal']['date']['start'] ?? '';
-        if (sel($x, 'Status Lembur') !== 'Diajukan' || $t === '' || $t > $d['akhir'] || ($t < $d['mulai'] && sel($x, 'Bulan Lembur') !== $d['label'])) continue;
         $kid = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
+        $khususOk = $d['mulai'] === LEMBUR_MULAI && isset(LEMBUR_MULAI_KHUSUS[$kid]) && $t >= LEMBUR_MULAI_KHUSUS[$kid];
+        if (sel($x, 'Status Lembur') !== 'Diajukan' || $t === '' || $t > $d['akhir'] || ($t < $d['mulai'] && sel($x, 'Bulan Lembur') !== $d['label'] && !$khususOk)) continue;
         if (isset(REKAP_TANPA[$kid])) continue; // tidak masuk rekap, tidak menghalangi finalisasi
         $out[] = ['t' => $t, 'nama' => $nama[$kid] ?? preg_replace('/\s+-\s+\d{4}-\d{2}-\d{2}$/', '', txt($x, 'Judul')), 'kl' => txt($x, 'Keterangan Lembur')];
     }
@@ -936,7 +977,7 @@ try {
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) fail('Tanggal tidak valid.');
             if ($tgl > date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days'))) fail('Pengajuan lembur di muka maksimal ' . LEMBUR_MAJU_HARI . ' hari ke depan.');
             if (liburLewatH1($tgl, $today)) fail('Lembur hari Sabtu/Minggu/tanggal merah wajib diajukan paling lambat H-1 (sehari sebelumnya). Hubungi HRD bila ada lembur mendadak.');
-            if ($tgl < lemburTglMin($kid)) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin($kid))) . ' (maks. ' . LEMBUR_MUNDUR_HARI . ' hari ke belakang).');
+            if ($tgl < lemburTglMin($kid)) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin($kid))) . '. Periode bulan sebelumnya sudah difinalisasi HRD (lembur dihitung per bulan, tgl 1 s/d akhir bulan).');
             $alasan = clean(p('alasan'), 300);
             if (mb_strlen($alasan) < 5) fail('Tulis alasan / pekerjaan lembur (min. 5 huruf).');
             $rencana = p('rencana');
@@ -1097,6 +1138,7 @@ try {
                 $per[$nm] ??= ['nama' => $nm, 'Sore' => 0, 'Malam' => 0, 'Weekend' => 0, 'Lembur' => 0, 'transport' => 0, 'makan' => 0, 'total' => 0, 'diajukan' => 0, 'ditolak' => 0, 'est' => 0];
                 if ($st === 'Disetujui') {
                     $tp = sel($x, 'Tipe Lembur');
+                    if ($tp === 'Lembur' || $tp === '') $tp = 'Sore'; // Lembur Flat dibayar tarif Sore (sama seperti Excel rekap)
                     if (isset($per[$nm][$tp])) $per[$nm][$tp]++;
                     $per[$nm]['transport'] += (float)(num($x, 'Transport Lembur') ?? 0);
                     $per[$nm]['makan'] += (float)(num($x, 'Makan Lembur') ?? 0);

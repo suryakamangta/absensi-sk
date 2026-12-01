@@ -281,8 +281,13 @@ function rekapLemburData(string $bln): array
     $mulai = date('Y-m-d', strtotime(tutupBuku($py, $pm) . ' +1 day'));
     $akhir = tutupBuku($y, $mo);
     $label = sprintf('%04d-%02d %s', $y, $mo, BLN_ID[$mo]);
+    // Pengecualian (LEMBUR_MULAI_KHUSUS, mis. Jefry dari 27 Okt): di periode pertama kolom tanggal dimulai dari tanggal khusus
+    // agar lembur yang belum dibayar tampil sebagai kolom biasa (karyawan lain dibiarkan kosong di tanggal tsb).
+    $khususMulai = [];
+    if ($mulai === LEMBUR_MULAI) foreach (LEMBUR_MULAI_KHUSUS as $kidK => $tglK) if ($tglK < $mulai) $khususMulai[$kidK] = $tglK;
+    $gridMulai = $khususMulai ? min(min($khususMulai), $mulai) : $mulai;
     $hari = [];
-    for ($t = strtotime($mulai); $t <= strtotime($akhir); $t += 86400) $hari[] = date('Y-m-d', $t);
+    for ($t = strtotime($gridMulai); $t <= strtotime($akhir); $t += 86400) $hari[] = date('Y-m-d', $t);
 
     $kar = rlQueryAll(DS_KARYAWAN, ['filter' => ['property' => 'Aktif', 'checkbox' => ['equals' => true]],
         'sorts' => [['property' => 'Nama Lengkap', 'direction' => 'ascending']], 'page_size' => 100]);
@@ -305,7 +310,7 @@ function rekapLemburData(string $bln): array
     unset($e);
 
     $abs = rlQueryAll(DS_ABSENSI, ['filter' => ['and' => [
-        ['property' => 'Tanggal', 'date' => ['on_or_after' => $mulai]],
+        ['property' => 'Tanggal', 'date' => ['on_or_after' => $gridMulai]],
         ['property' => 'Tanggal', 'date' => ['on_or_before' => $akhir]],
     ]], 'page_size' => 100]);
     // Lembur susulan: diajukan terlambat, tanggalnya sebelum periode tapi masuk Bulan Lembur periode ini.
@@ -313,21 +318,12 @@ function rekapLemburData(string $bln): array
         ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]],
         ['property' => 'Tanggal', 'date' => ['before' => $mulai]],
     ]], 'page_size' => 100]);
-    // Pengecualian (LEMBUR_MULAI_KHUSUS, mis. Jefry dari 27 Okt): lembur disetujui sebelum LEMBUR_MULAI yang belum dibayar
-    // ikut sebagai susulan di periode pertama (yang mulai LEMBUR_MULAI), apa pun Bulan Lembur-nya.
-    $khusus = [];
-    if ($mulai === LEMBUR_MULAI) foreach (LEMBUR_MULAI_KHUSUS as $kidK => $tglK) {
-        foreach (rlQueryAll(DS_ABSENSI, ['filter' => ['and' => [
-            ['property' => 'Karyawan', 'relation' => ['contains' => preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', $kidK)]],
-            ['property' => 'Tanggal', 'date' => ['on_or_after' => $tglK]],
-            ['property' => 'Tanggal', 'date' => ['before' => $mulai]],
-        ]], 'page_size' => 100]) as $x) { $khusus[$x['id']] = 1; $sus[] = $x; }
-    }
     $lok = ['Lapangan' => 'LAP', 'WFH' => 'WFH', 'Di Luar Kantor' => 'LUAR', 'Operation Office' => 'OPS'];
     foreach ($abs as $x) {
         $id = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
         $t = $x['properties']['Tanggal']['date']['start'] ?? '';
-        if (!isset($emp[$id]) || $t < $mulai || $t > $akhir) continue;
+        if (!isset($emp[$id]) || $t > $akhir) continue;
+        if ($t < $mulai && !(isset($khususMulai[$id]) && $t >= $khususMulai[$id])) continue; // tanggal sebelum periode hanya untuk karyawan khusus
         $m = txt($x, 'Jam Masuk'); $k = txt($x, 'Jam Keluar');
         $st = sel($x, 'Status Lembur'); $tp = sel($x, 'Tipe Lembur');
         $ket = [];
@@ -335,9 +331,11 @@ function rekapLemburData(string $bln): array
         if ($sk !== '' && $sk !== 'Hadir') $ket[] = mb_strtoupper($sk);
         if (isset($lok[sel($x, 'Lokasi Kerja')])) $ket[] = $lok[sel($x, 'Lokasi Kerja')];
         $lb = ''; $pot = 0;
-        if ($st === 'Disetujui' && $m === '' && $k === '') {
-            $pot = 1; $ket[] = 'ACC BLM ABSEN'; // disetujui di muka tapi belum/tidak ada absen: cek dulu sebelum dibayar
+        if ($st === 'Disetujui' && $m === '' && $k === '' && $t >= date('Y-m-d')) {
+            $pot = 1; $ket[] = 'ACC BLM ABSEN'; // disetujui di muka, harinya belum lewat: cek dulu sebelum dibayar
         } elseif ($st === 'Disetujui') {
+            // Sudah lewat & di-ACC Direktur meski tanpa absen (mis. OT lapangan dicatat di Notion): tetap dihitung.
+            if ($m === '' && $k === '') $ket[] = 'ACC TNP ABSEN';
             if ($tp === '' || $tp === 'Lembur') $tp = $tp === 'Lembur' ? 'Sore' : tipeOtomatis($t, $k, $emp[$id]['flat']);
             if ($tp === 'Lembur' || ($emp[$id]['flat'] && $tp === 'Malam')) $tp = 'Sore'; // Lembur Flat: hari kerja selalu tarif Sore
             $lb = ['Sore' => 'S', 'Malam' => 'M', 'Weekend' => 'W'][$tp] ?? 'S';
@@ -351,7 +349,8 @@ function rekapLemburData(string $bln): array
         if (isset($sudah[$x['id']])) continue; $sudah[$x['id']] = 1;
         $id = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? '');
         $tx = $x['properties']['Tanggal']['date']['start'] ?? '';
-        if (!isset($emp[$id]) || sel($x, 'Status Lembur') !== 'Disetujui' || $tx === '' || $tx >= $mulai || (sel($x, 'Bulan Lembur') !== $label && !isset($khusus[$x['id']]))) continue;
+        if (!isset($emp[$id]) || sel($x, 'Status Lembur') !== 'Disetujui' || $tx === '' || $tx >= $mulai || sel($x, 'Bulan Lembur') !== $label) continue;
+        if (isset($khususMulai[$id]) && $tx >= $khususMulai[$id]) continue; // sudah tampil di kolom tanggalnya
         $emp[$id]['susulan'] += (float)(num($x, 'Nominal Lembur') ?? 0);
         $emp[$id]['susulanList'][] = date('j/n', strtotime($x['properties']['Tanggal']['date']['start'] ?? 'now'));
     }
@@ -369,6 +368,7 @@ function rekapLemburData(string $bln): array
         $code = stripos($j, 'sakit') !== false ? 'SAKIT' : ($j === 'Izin' ? 'IZIN' : 'CUTI');
         foreach ($hari as $t) {
             if ($t < $a || $t > $b) continue;
+            if ($t < $mulai && !(isset($khususMulai[$id]) && $t >= $khususMulai[$id])) continue;
             $emp[$id]['hari'][$t] ??= ['m' => '', 'k' => '', 'lb' => '', 'pot' => 0, 'ket' => [], 'alasan' => ''];
             if (!in_array($code, $emp[$id]['hari'][$t]['ket'], true)) array_unshift($emp[$id]['hari'][$t]['ket'], $code);
             $emp[$id]['hari'][$t]['cuti'] = 1;
@@ -423,7 +423,7 @@ function rekapLemburXlsx(array $d): string
     $X->width($P, 1, 2); $X->width($P, 2, 44); foreach (range(3, 8) as $c) $X->width($P, $c, 13); $X->width($P, 9, 40); $X->width($P, 10, 3); $X->width($P, 11, 13); $X->width($P, 12, 40);
     $X->set($P, 2, 1, 'PENGATURAN — sel berlatar kuning muda boleh diubah', ['b' => true, 'sz' => 12, 'color' => $NAVY]);
     $inp = ['fill' => $INPUT, 'border' => true, 'ha' => 'center'];
-    $X->set($P, 2, 2, 'Periode mulai'); $X->set($P, 3, 2, rlSerial($d['mulai']), $inp + ['nf' => 'dd mmm yyyy']);
+    $X->set($P, 2, 2, 'Periode mulai'); $X->set($P, 3, 2, rlSerial($d['hari'][0]), $inp + ['nf' => 'dd mmm yyyy']); // kolom tanggal pertama (bisa lebih awal untuk karyawan khusus)
     $X->set($P, 2, 3, 'Periode akhir (tutup buku)'); $X->set($P, 3, 3, rlSerial($d['akhir']), $inp + ['nf' => 'dd mmm yyyy']);
     $pul = rlTime($d['jamPulang']) ?? 990 / 1440;
     $X->set($P, 2, 4, "Tandai 'potensi lembur' jika pulang ≥"); $X->set($P, 3, 4, $pul + $d['minLembur'] / 1440, $inp + ['nf' => 'hh:mm']);
@@ -459,7 +459,7 @@ function rekapLemburXlsx(array $d): string
     $X->width($A, $cL + 1, 1.5);
     foreach ($colSum as $k => $c) $X->width($A, $c, in_array($k, ['sx', 'mx', 'wx'], true) ? 5 : (in_array($k, ['belum', 'telat', 'anom'], true) ? 8 : 12));
     $X->set($A, 1, 1, 'REKAP ABSENSI & LEMBUR ' . mb_strtoupper($d['judul']) . ' — dari aplikasi Absensi SK', ['b' => true, 'sz' => 13, 'color' => $NAVY]);
-    $X->set($A, 1, 2, ['f' => '"Periode: "&TEXT(Pengaturan!$C$2,"dd mmm yyyy")&" s/d "&TEXT(Pengaturan!$C$3,"dd mmm yyyy")&"   ·   dibuat ' . date('d/m/Y H:i', strtotime($d['dibuat'])) . ' dari data aplikasi"',
+    $X->set($A, 1, 2, ['f' => '"Periode: "&TEXT(Pengaturan!$C$2,"dd mmm yyyy")&" s/d "&TEXT(Pengaturan!$C$3,"dd mmm yyyy")&"   ·   dibuat ' . date('d/m/Y H:i', strtotime($d['dibuat'])) . ' dari data aplikasi' . ($d['hari'][0] < $d['mulai'] ? ' · kolom ' . date('d/m', strtotime($d['hari'][0])) . '–' . date('d/m', strtotime($d['mulai'] . ' -1 day')) . ' khusus lembur belum dibayar (Jefry)' : '') . '"',
         'v' => 'Periode: ' . date('d M Y', strtotime($d['mulai'])) . ' s/d ' . date('d M Y', strtotime($d['akhir'])) . '   ·   dibuat ' . date('d/m/Y H:i', strtotime($d['dibuat'])) . ' dari data aplikasi'], ['i' => true]);
     // Legenda baris 3
     $leg = [[$ORANYE, 'Weekend / tgl merah'], [$BIRU, 'Potensi lembur, belum dicek'], [$KUNING, 'Lembur (S/M/W)'], [$HIJAU, 'Cuti / izin / sakit'], [$MERAH, 'Absen tidak lengkap']];
@@ -563,7 +563,7 @@ function rekapLemburXlsx(array $d): string
         $f = implode('+', array_map(fn($rr) => $cl . $rr, $totRefs)) ?: '0';
         $X->set($A, $colSum[$k], $rt, ['f' => $f, 'v' => $v], ['b' => true, 'border' => true, 'ha' => 'center', 'va' => 'center'] + ($k === 'tot' ? ['nf' => '#,##0', 'fill' => $KUNING, 'sz' => 11] : []));
     }
-    $X->set($A, $c0, $rt, 'BELUM DICEK = hari biru (pulang ≥ batas / masuk hari libur / pengajuan menunggu ACC) yang belum diisi S/M/W/X — harus 0 sebelum final. Kode keterangan: CUTI/IZIN/SAKIT, ACC? = menunggu Pak Richard, ACC BLM ABSEN = disetujui di muka tapi tidak ada absen, LAP/WFH/LUAR/OPS = lokasi kerja.', ['sz' => 8, 'i' => true, 'wrap' => true]);
+    $X->set($A, $c0, $rt, 'BELUM DICEK = hari biru (pulang ≥ batas / masuk hari libur / pengajuan menunggu ACC) yang belum diisi S/M/W/X — harus 0 sebelum final. Kode keterangan: CUTI/IZIN/SAKIT, ACC? = menunggu Pak Richard, ACC BLM ABSEN = disetujui di muka (harinya belum lewat), ACC TNP ABSEN = disetujui Direktur tanpa absen (tetap dihitung), LAP/WFH/LUAR/OPS = lokasi kerja.', ['sz' => 8, 'i' => true, 'wrap' => true]);
     $X->merge($A, $c0, $rt, $cL, $rt + 1);
     $X->freeze($A, 4, 6);
 
