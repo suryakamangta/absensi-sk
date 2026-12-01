@@ -353,7 +353,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.3'
+  VERSION: '1.8.4'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -896,7 +896,7 @@ async function putusCuti(pid, keputusan, btn){
 function setSeg(bulan){
   $('segHari').classList.toggle('on',!bulan); $('segBulan').classList.toggle('on',bulan);
   $('rhCard').classList.toggle('hidden',bulan); $('rbCard').classList.toggle('hidden',!bulan);
-  if(bulan){ if(!$('rbBulan').options.length){ const d=new Date(); const o=[]; for(let i=0;i<12;i++){ const y=d.getFullYear(), m=d.getMonth()+1; o.push(`<option value="${y}-${pad(m)}">${BLN[m-1]} ${y}</option>`); d.setMonth(d.getMonth()-1); if(y<2026||(y===2026&&m<=10)) break; } $('rbBulan').innerHTML=o.join(''); $('rbBulan').onchange=loadRekapBulan; } loadRekapBulan(); }
+  if(bulan){ if(!$('rbBulan').options.length){ const n0=new Date(), d=new Date(n0.getFullYear(), n0.getMonth(), 1); const o=[]; for(let i=0;i<36;i++){ const y=d.getFullYear(), m=d.getMonth()+1; o.push(`<option value="${y}-${pad(m)}">${BLN[m-1]} ${y}</option>`); d.setMonth(d.getMonth()-1); if(y<2026||(y===2026&&m<=1)) break; /* arsip absen mulai Jan 2026 */ } $('rbBulan').innerHTML=o.join(''); $('rbBulan').onchange=loadRekapBulan; } loadRekapBulan(); }
 }
 async function loadRekapBulan(){
   $('rbList').innerHTML='<div class="empty">Memuat…</div>';
