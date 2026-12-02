@@ -76,7 +76,12 @@ const CUTI_PEREMPUAN = ['Cuti Melahirkan'];
 const CUTI_LAKI = ['Cuti Istri Melahirkan'];
 const LOKASI_KERJA = ['Head Office', 'Operation Office', 'WFH', 'Lapangan', 'Di Luar Kantor'];
 /** Tanggal merah / cuti bersama (dihitung lembur Weekend). Tambahkan di sini bila perlu. */
-const LIBUR = ['2026-12-24', '2026-12-25'];
+const LIBUR = [
+    // SKB 3 Menteri 2026 (libur nasional + cuti bersama). 15 Mei dihitung hari kerja (½ hari).
+    '2026-01-01', '2026-01-16', '2026-02-16', '2026-02-17', '2026-03-18', '2026-03-19', '2026-03-20', '2026-03-23', '2026-03-24',
+    '2026-04-03', '2026-05-01', '2026-05-14', '2026-05-27', '2026-05-28', '2026-06-01', '2026-06-16', '2026-08-17', '2026-08-25',
+    '2026-12-24', '2026-12-25',
+];
 const TIPE_LEMBUR = ['Sore', 'Malam', 'Weekend', 'Lembur'];
 const BLN_ID = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
@@ -386,6 +391,35 @@ function periodeFinal(string $ym): bool {
     } catch (Throwable $e) { error_log('periodeFinal: ' . $e->getMessage()); }
     cachePut('final_' . $ym, ['f' => $f ? 1 : 0]);
     return $f;
+}
+/** Arsip lembur sebelum aplikasi (Jan–Sep 2026): diambil dari halaman Payroll Lembur bulan itu.
+ *  Rincian per orang dibaca dari baris "Rincian per orang: Nama Nx Rp123.000; ..." di Catatan. */
+function lemburArsip(string $ym): ?array {
+    if ($ym >= substr(LEMBUR_MULAI, 0, 7)) return null;
+    $c = cacheGet('arsip_' . $ym, 600);
+    if ($c !== null) return $c['a'] ?: null;
+    $a = null;
+    try {
+        $mo = (int)substr($ym, 5, 2);
+        $judul = 'Payroll Lembur ' . RL_BULAN[$mo] . ' ' . substr($ym, 0, 4);
+        $r = notion('POST', '/v1/data_sources/' . payrollLemburDs() . '/query', ['filter' => ['property' => 'Nama', 'title' => ['equals' => $judul]], 'page_size' => 1]);
+        $x = $r['results'][0] ?? null;
+        if ($x) {
+            $cat = txt($x, 'Catatan'); $rows = [];
+            if (preg_match('/Rincian per orang:\s*(.+)$/mu', $cat, $mm)) {
+                foreach (explode(';', $mm[1]) as $it) {
+                    if (preg_match('/^\s*(.+?)\s+(\d+)x\s+Rp\s*([\d.]+)/u', $it, $q)) $rows[] = ['nama' => $q[1], 'kali' => (int)$q[2], 'total' => (int)str_replace('.', '', $q[3])];
+                }
+            }
+            usort($rows, fn($p, $q) => $q['total'] <=> $p['total'] ?: strcmp($p['nama'], $q['nama']));
+            $d = $x['properties']['Periode']['date'] ?? [];
+            $a = ['judul' => $judul, 'status' => sel($x, 'Status'), 'total' => (float)(num($x, 'Total Lembur') ?? 0), 'kali' => (int)(num($x, 'Jumlah Lembur (kali)') ?? 0),
+                'mulai' => $d['start'] ?? '', 'akhir' => ($d['end'] ?? '') ?: ($d['start'] ?? ''), 'rows' => $rows,
+                'catatan' => trim(preg_replace('/Rincian per orang:.*$/mu', '', $cat))];
+        }
+    } catch (Throwable $e) { error_log('lemburArsip: ' . $e->getMessage()); return null; }
+    cachePut('arsip_' . $ym, ['a' => $a]);
+    return $a;
 }
 const LEMBUR_MUNDUR_HARI = 40;
 const RIWAYAT_LEMBUR_HARI = 40; // riwayat keputusan lembur untuk Direktur/HRD
@@ -1121,6 +1155,9 @@ try {
             if (!preg_match('/^(\d{4})-(\d{2})$/', $bln, $mm)) fail('Bulan tidak valid.');
             $label = sprintf('%s %s', $bln, BLN_ID[(int)$mm[2]]);
             $rows = query(DS_ABSENSI, ['filter' => ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]], 'page_size' => 100]);
+            if (!$rows && ($ar = lemburArsip($bln))) {
+                out(['ok' => true, 'arsip' => true, 'bulan' => $bln, 'label' => $label, 'mulai' => $ar['mulai'], 'akhir' => $ar['akhir'], 'total' => $ar['total'], 'kali' => $ar['kali'], 'status' => $ar['status'], 'catatan' => $ar['catatan'], 'rows' => $ar['rows']]);
+            }
             // ACC lewat centang "Disetujui Direktur" di Notion (tanpa Bulan Lembur): ikut periode tanggalnya.
             $y0 = (int)$mm[1]; $m0 = (int)$mm[2]; $py0 = $m0 === 1 ? $y0 - 1 : $y0; $pm0 = $m0 === 1 ? 12 : $m0 - 1;
             $ada = array_flip(array_column($rows, 'id'));
@@ -1462,7 +1499,9 @@ try {
                 if ($o['st'] === 'Disetujui') { $q['lembur']++; $q['nLembur'] += (float)($o['nm'] !== '' ? $o['nm'] : 0); }
                 unset($q);
             }
-            out(['ok' => true, 'bulan' => $bln, 'mulai' => $a, 'akhir' => $b, 'hariKerja' => $hk, 'rows' => array_values($per)]);
+            $ar = lemburArsip($bln);
+            out(['ok' => true, 'bulan' => $bln, 'mulai' => $a, 'akhir' => $b, 'hariKerja' => $hk, 'rows' => array_values($per),
+                'lemburArsip' => $ar ? ['total' => $ar['total'], 'kali' => $ar['kali'], 'rows' => $ar['rows']] : null]);
 
         default:
             fail('Aksi tidak dikenal.');

@@ -353,7 +353,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.4'
+  VERSION: '1.8.5'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -644,7 +644,7 @@ async function loadLembur(){
 function initBulan(){
   // periode lembur berjalan (lihat periodeLembur)
   let [y,m]=periodeLembur(ymd(new Date())).split('-').map(Number);
-  const opts=[]; for(let i=0;i<12;i++){ opts.push(`<option value="${y}-${pad(m)}">${BLN[m-1]} ${y}</option>`); m--; if(m<1){m=12;y--;} if(y<2026||(y===2026&&m<10)) break; }
+  const opts=[]; for(let i=0;i<12;i++){ opts.push(`<option value="${y}-${pad(m)}">${BLN[m-1]} ${y}</option>`); m--; if(m<1){m=12;y--;} if(y<2026||(y===2026&&m<1)) break; /* arsip lembur mulai Jan 2026 */ }
   $('lbBulan').innerHTML=opts.join(''); $('lbBulan').onchange=loadRingkasan;
 }
 // Ringkasan langsung dari riwayat keputusan: per karyawan jumlah disetujui (per tipe), ditolak, total nominal.
@@ -668,6 +668,11 @@ async function loadRingkasan(){
     const r=await api({action:'lembur_ringkasan', id:S.user.id, pin:S.user.pin, bulan:$('lbBulan').value});
     if(!r.ok) throw new Error(r.msg);
     $('lbPeriode').textContent=`Periode ${fmtTgl(r.mulai)} s/d ${fmtTgl(r.akhir)} · hanya lembur yang disetujui yang dihitung`;
+    if(r.arsip){ const k=n=>Number(n||0).toLocaleString('id-ID'), rs=r.rows||[];
+      $('lbPeriode').innerHTML=`Periode ${fmtTgl(r.mulai)} s/d ${fmtTgl(r.akhir)} · <b>arsip rekap Excel</b> (${esc(r.status||'')})`+
+        `<div style="margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--bg)"><b>Total lembur: ${rupiah(r.total)}</b> · ${r.kali||0} kali`+(r.catatan?`<br><small>${esc(r.catatan)}</small>`:'')+`</div>`;
+      t.innerHTML=rs.length?'<tr><th>Nama</th><th>Kali</th><th>Total</th></tr>'+rs.map(x=>`<tr><td>${esc(x.nama)}</td><td>${x.kali}</td><td><b>${k(x.total)}</b></td></tr>`).join('')+`<tr class="tot"><td>Total</td><td>${r.kali||0}</td><td>${k(r.total)}</td></tr>`:'<tr><td class="empty">Rincian per orang tidak tersedia.</td></tr>';
+      return; }
     const rows=r.rows||[]; if(!rows.length){ t.innerHTML='<tr><td class="empty">Belum ada lembur di periode ini.</td></tr>'; return; }
     const k=n=>Number(n||0).toLocaleString('id-ID'), tot={Sore:0,Malam:0,Weekend:0,Lembur:0,transport:0,makan:0,total:0,est:0,diajukan:0};
     rows.forEach(x=>Object.keys(tot).forEach(f=>tot[f]+=+x[f]||0));
@@ -909,7 +914,7 @@ async function loadRekapBulan(){
     $('rbInfo').textContent=`${tglPendek(r.mulai)} – ${tglPendek(r.akhir)} · ${hk} hari kerja sampai hari ini`;
     const list=S.karyawan.filter(e=>!(+e.x)).map(e=>({e, x:by[e.id.replace(/-/g,'')]||{hadir:0,telat:0,mTelat:0,luar:0,tanpaPulang:0,izin:0,lembur:0,nLembur:0,menit:0}}));
     let totT=0,totL=0,sumP=0; list.forEach(({x})=>{ totT+=x.telat; totL+=x.nLembur; sumP+=hk?Math.min(1,x.hadir/hk):0; });
-    $('rbHadir').textContent=list.length&&hk?Math.round(sumP/list.length*100)+'%':'-'; $('rbTelat').textContent=totT; $('rbLembur').textContent=totL?'Rp '+Math.round(totL/1000).toLocaleString('id-ID')+'rb':'0';
+    $('rbHadir').textContent=list.length&&hk?Math.round(sumP/list.length*100)+'%':'-'; $('rbTelat').textContent=totT; if(!totL&&r.lemburArsip) totL=+r.lemburArsip.total||0; $('rbLembur').textContent=totL?'Rp '+Math.round(totL/1000).toLocaleString('id-ID')+'rb':'0';
     list.sort((a,b)=>b.x.telat-a.x.telat||a.e.n.localeCompare(b.e.n));
     $('rbList').innerHTML = list.length ? list.map(({e,x})=>{ const pct=hk?Math.min(100,Math.round(x.hadir/hk*100)):0, alpa=Math.max(0,hk-x.hadir-x.izin);
       const tags=[]; if(x.telat) tags.push(`<span class="tag warn">Telat ${x.telat}x · ${x.mTelat}m</span>`); if(x.izin) tags.push(`<span class="tag blue">Izin/sakit/cuti ${x.izin}</span>`); if(alpa) tags.push(`<span class="tag bad">Tanpa data ${alpa}</span>`); if(x.tanpaPulang) tags.push(`<span class="tag bad">Lupa pulang ${x.tanpaPulang}</span>`); if(x.luar) tags.push(`<span class="tag">Luar radius ${x.luar}</span>`); if(x.lembur) tags.push(`<span class="tag ok">Lembur ${x.lembur}x · ${rupiah(x.nLembur)}</span>`);
