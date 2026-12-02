@@ -353,7 +353,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.5'
+  VERSION: '1.8.6'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -663,12 +663,12 @@ function ringkasKeputusan(done){
   `<tr class="tot"><td>Total</td><td>${T.S}</td><td>${T.M}</td><td>${T.W}</td><td>${T.L}</td><td>${T.tolak}</td><td>${k(T.rp)}</td></tr></table></div>`;
 }
 async function loadRingkasan(){
-  const t=$('lbSum'); t.innerHTML='<tr><td class="empty">Memuat…</td></tr>';
+  const t=$('lbSum'); t.innerHTML='<tr><td class="empty">Memuat…</td></tr>'; $('lbPeriode').textContent=''; $('lbXlsBox').style.display='';
   try{
     const r=await api({action:'lembur_ringkasan', id:S.user.id, pin:S.user.pin, bulan:$('lbBulan').value});
     if(!r.ok) throw new Error(r.msg);
     $('lbPeriode').textContent=`Periode ${fmtTgl(r.mulai)} s/d ${fmtTgl(r.akhir)} · hanya lembur yang disetujui yang dihitung`;
-    if(r.arsip){ const k=n=>Number(n||0).toLocaleString('id-ID'), rs=r.rows||[];
+    if(r.arsip){ $('lbXlsBox').style.display='none'; const k=n=>Number(n||0).toLocaleString('id-ID'), rs=r.rows||[];
       $('lbPeriode').innerHTML=`Periode ${fmtTgl(r.mulai)} s/d ${fmtTgl(r.akhir)} · <b>arsip rekap Excel</b> (${esc(r.status||'')})`+
         `<div style="margin-top:6px;padding:8px 10px;border-radius:10px;background:var(--bg)"><b>Total lembur: ${rupiah(r.total)}</b> · ${r.kali||0} kali`+(r.catatan?`<br><small>${esc(r.catatan)}</small>`:'')+`</div>`;
       t.innerHTML=rs.length?'<tr><th>Nama</th><th>Kali</th><th>Total</th></tr>'+rs.map(x=>`<tr><td>${esc(x.nama)}</td><td>${x.kali}</td><td><b>${k(x.total)}</b></td></tr>`).join('')+`<tr class="tot"><td>Total</td><td>${r.kali||0}</td><td>${k(r.total)}</td></tr>`:'<tr><td class="empty">Rincian per orang tidak tersedia.</td></tr>';

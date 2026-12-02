@@ -1154,8 +1154,13 @@ try {
             $bln = p('bulan', substr(bulanLembur($today), 0, 7));
             if (!preg_match('/^(\d{4})-(\d{2})$/', $bln, $mm)) fail('Bulan tidak valid.');
             $label = sprintf('%s %s', $bln, BLN_ID[(int)$mm[2]]);
-            $rows = query(DS_ABSENSI, ['filter' => ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]], 'page_size' => 100]);
-            if (!$rows && ($ar = lemburArsip($bln))) {
+            // Bulan sebelum aplikasi (arsip Excel): belum ada opsi "Bulan Lembur", baca dari Payroll Lembur.
+            $rows = $bln < substr(LEMBUR_MULAI, 0, 7) ? [] : query(DS_ABSENSI, ['filter' => ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]], 'page_size' => 100]);
+            if ($bln < substr(LEMBUR_MULAI, 0, 7)) {
+                $ar = lemburArsip($bln);
+                if (!$ar) out(['ok' => true, 'arsip' => true, 'bulan' => $bln, 'label' => $label, 'mulai' => "$bln-01", 'akhir' => date('Y-m-t', strtotime("$bln-01")), 'total' => 0, 'kali' => 0, 'status' => 'tidak ada data', 'catatan' => 'Belum ada rekap lembur untuk bulan ini.', 'rows' => []]);
+            }
+            if (!$rows && ($ar = $ar ?? lemburArsip($bln))) {
                 out(['ok' => true, 'arsip' => true, 'bulan' => $bln, 'label' => $label, 'mulai' => $ar['mulai'], 'akhir' => $ar['akhir'], 'total' => $ar['total'], 'kali' => $ar['kali'], 'status' => $ar['status'], 'catatan' => $ar['catatan'], 'rows' => $ar['rows']]);
             }
             // ACC lewat centang "Disetujui Direktur" di Notion (tanpa Bulan Lembur): ikut periode tanggalnya.
