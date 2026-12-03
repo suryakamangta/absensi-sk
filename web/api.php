@@ -624,18 +624,24 @@ function cutiOut(array $x): array {
     ];
 }
 /**
- * Cuti tahunan (aturan berlaku 1 Januari 2027): periode 1 Jan – 31 Des untuk semua karyawan, jatah 12 hari.
+ * Cuti tahunan: periode 1 Jan – 31 Des, jatah 12 hari kerja.
  * Sisa yang tidak diambil boleh dibawa ke tahun berikutnya maksimal 4 hari (tidak bisa diuangkan).
- * Tahun 2026: jatah 0 sampai HR mengisi kolom "Jatah Cuti 2026" di database Karyawan.
- * Kolom "Jatah Cuti <tahun>" (angka) di Karyawan selalu mengganti jatah bawaan tahun itu.
+ * Kolom "Jatah Cuti <tahun>" (angka) di Karyawan, bila diisi, mengganti jatah bawaan tahun itu.
+ * Yang mengurangi jatah:
+ *  - pengajuan "Cuti Tahunan" yang disetujui (database Cuti);
+ *  - khusus 2026 (sebelum aturan 2027): juga "Izin" yang disetujui, serta hari berstatus Cuti/Izin di rekap Absensi
+ *    (arsip mesin finger & input HRD). Cuti duka/kedukaan dan Sakit tidak mengurangi.
+ * Dihitung per hari kerja (tanggal merah/cuti bersama & Sabtu–Minggu tidak dihitung, ½ hari kerja = 0,5); tanggal yang sama tidak dihitung dua kali.
  */
 const CUTI_MULAI_TAHUN = 2026;
 const CUTI_JATAH = 12;
 const CUTI_CARRY_MAX = 4;
+const CUTI_IZIN_POTONG_SAMPAI = 2026;   // sampai tahun ini Izin ikut memotong jatah cuti
+const HARI_SETENGAH = ['2026-05-15'];   // ½ hari kerja
 function jatahCuti(array $k, int $y): int {
     $v = num($k, "Jatah Cuti $y");
     if ($v !== null) return (int)$v;
-    return $y <= 2026 ? 0 : CUTI_JATAH;
+    return CUTI_JATAH;
 }
 /** Hari kerja cuti tahunan per tahun (rentang yang melewati pergantian tahun dipecah). */
 function hariPerTahun(string $a, string $b): array {
@@ -646,34 +652,85 @@ function hariPerTahun(string $a, string $b): array {
     }
     return $out;
 }
-function saldoCuti(array $k, ?int $th = null): array {
-    $th = $th ?? (int)date('Y');
-    $rows = query(DS_CUTI, [
-        'filter' => ['and' => [
-            ['property' => 'Karyawan', 'relation' => ['contains' => $k['id']]],
-            ['property' => 'Jenis Cuti', 'select' => ['equals' => 'Cuti Tahunan']],
-            ['property' => 'Tanggal Cuti', 'date' => ['on_or_after' => CUTI_MULAI_TAHUN . '-01-01']],
-        ]],
-        'page_size' => 100,
-    ]);
-    $pakai = []; $tunggu = [];
-    foreach ($rows as $x) {
-        $c = cutiOut($x);
-        if ($c['mulai'] === '') continue;
-        foreach (hariPerTahun($c['mulai'], $c['selesai']) as $y => $n) {
-            if ($c['st'] === 'Disetujui') $pakai[$y] = ($pakai[$y] ?? 0) + $n;
-            elseif ($c['st'] === 'Diajukan' || $c['st'] === '') $tunggu[$y] = ($tunggu[$y] ?? 0) + $n;
+/** Daftar tanggal hari kerja => bobot (1 atau 0,5) dalam rentang. */
+function hariKerjaList(string $a, string $b): array {
+    $o = [];
+    for ($d = strtotime($a), $e = strtotime($b); $d <= $e; $d += 86400) {
+        $t = date('Y-m-d', $d);
+        if ((int)date('N', $d) <= 5 && !in_array($t, LIBUR, true)) $o[$t] = in_array($t, HARI_SETENGAH, true) ? 0.5 : 1;
+    }
+    return $o;
+}
+/**
+ * Pemakaian cuti per karyawan: [karyawanId(tanpa -)][tahun] => ['pakai' => hari, 'tunggu' => hari].
+ * $kid null = semua karyawan (untuk HRD).
+ */
+function pemakaianCuti(?string $kid): array {
+    $rel = $kid ? [['property' => 'Karyawan', 'relation' => ['contains' => $kid]]] : [];
+    $cuti = query(DS_CUTI, ['filter' => ['and' => array_merge($rel, [
+        ['or' => [['property' => 'Jenis Cuti', 'select' => ['equals' => 'Cuti Tahunan']], ['property' => 'Jenis Cuti', 'select' => ['equals' => 'Izin']]]],
+        ['property' => 'Tanggal Cuti', 'date' => ['on_or_after' => CUTI_MULAI_TAHUN . '-01-01']],
+    ])], 'page_size' => 100]);
+    $abs = query(DS_ABSENSI, ['filter' => ['and' => array_merge($rel, [
+        ['or' => [['property' => 'Status Kehadiran', 'select' => ['equals' => 'Cuti']], ['property' => 'Status Kehadiran', 'select' => ['equals' => 'Izin']]]],
+        ['property' => 'Tanggal', 'date' => ['on_or_after' => CUTI_MULAI_TAHUN . '-01-01']],
+        ['property' => 'Tanggal', 'date' => ['on_or_before' => CUTI_IZIN_POTONG_SAMPAI . '-12-31']],
+    ])], 'page_size' => 100]);
+    $hari = []; $tunggu = [];
+    foreach ($cuti as $x) {
+        $c = cutiOut($x); $id = nid($c['id']);
+        if ($c['mulai'] === '' || $id === '') continue;
+        foreach (hariKerjaList($c['mulai'], $c['selesai']) as $t => $w) {
+            $y = (int)substr($t, 0, 4);
+            if ($c['jenis'] === 'Izin' && $y > CUTI_IZIN_POTONG_SAMPAI) continue;
+            if ($c['st'] === 'Disetujui') $hari[$id][$y][$t] = $w;
+            elseif ($c['st'] === 'Diajukan' || $c['st'] === '') $tunggu[$id][$y] = ($tunggu[$id][$y] ?? 0) + $w;
         }
     }
+    foreach ($abs as $x) {
+        $id = nid($x['properties']['Karyawan']['relation'][0]['id'] ?? ''); $t = $x['properties']['Tanggal']['date']['start'] ?? '';
+        if ($id === '' || $t === '' || preg_match('/duka/i', txt($x, 'Catatan') . ' ' . txt($x, 'Keterangan Lokasi'))) continue;
+        $t = substr($t, 0, 10);
+        foreach (hariKerjaList($t, $t) as $tt => $w) $hari[$id][(int)substr($tt, 0, 4)][$tt] = $w;
+    }
+    $out = [];
+    foreach ($hari as $id => $ys) foreach ($ys as $y => $ds) $out[$id][$y]['pakai'] = array_sum($ds);
+    foreach ($tunggu as $id => $ys) foreach ($ys as $y => $n) $out[$id][$y]['tunggu'] = $n;
+    return $out;
+}
+function saldoDari(array $k, array $pk, int $th): array {
     $carry = 0;
     for ($y = CUTI_MULAI_TAHUN; $y < $th; $y++) {
-        $sisaY = jatahCuti($k, $y) + $carry - ($pakai[$y] ?? 0);
-        $carry = $y + 1 >= 2027 ? min(CUTI_CARRY_MAX, max(0, $sisaY)) : 0;
+        $sisaY = jatahCuti($k, $y) + $carry - ($pk[$y]['pakai'] ?? 0);
+        $carry = min(CUTI_CARRY_MAX, max(0, $sisaY));
     }
     $jatah = jatahCuti($k, $th);
-    $used = $pakai[$th] ?? 0;
-    return ['tahun' => $th, 'jatah' => $jatah, 'carry' => $carry, 'terpakai' => $used, 'menunggu' => $tunggu[$th] ?? 0,
-        'sisa' => max(0, $jatah + $carry - $used), 'carry_max' => CUTI_CARRY_MAX];
+    $used = $pk[$th]['pakai'] ?? 0;
+    $sisa = max(0, $jatah + $carry - $used);
+    return ['tahun' => $th, 'jatah' => $jatah, 'carry' => $carry, 'terpakai' => $used, 'menunggu' => $pk[$th]['tunggu'] ?? 0,
+        'sisa' => $sisa, 'carry_max' => CUTI_CARRY_MAX, 'carry_depan' => min(CUTI_CARRY_MAX, $sisa)];
+}
+/** Izin/cuti yang sudah DISETUJUI pada rentang tanggal: [karyawanId(tanpa -)][tanggal] => jenis. */
+function cutiPadaTanggal(string $a, string $b): array {
+    $o = [];
+    try {
+        $rows = query(DS_CUTI, ['filter' => ['and' => [
+            ['property' => 'Status Approval', 'select' => ['equals' => 'Disetujui']],
+            ['property' => 'Tanggal Cuti', 'date' => ['on_or_before' => $b]],
+            ['property' => 'Tanggal Cuti', 'date' => ['on_or_after' => date('Y-m-d', strtotime("$a -90 days"))]],
+        ]], 'page_size' => 100]);
+        foreach ($rows as $x) {
+            $c = cutiOut($x); $id = nid($c['id']);
+            if ($id === '' || $c['mulai'] === '') continue;
+            for ($d = strtotime(max($a, $c['mulai'])), $e = strtotime(min($b, $c['selesai'])); $d <= $e; $d += 86400) $o[$id][date('Y-m-d', $d)] = $c['jenis'];
+        }
+    } catch (Throwable $e) { error_log('cutiPadaTanggal: ' . $e->getMessage()); }
+    return $o;
+}
+function saldoCuti(array $k, ?int $th = null): array {
+    $th = $th ?? (int)date('Y');
+    $pk = pemakaianCuti($k['id'])[nid($k['id'])] ?? [];
+    return saldoDari($k, $pk, $th);
 }
 
 /* ---------------- Payroll Lembur (rekap Excel per periode) ---------------- */
@@ -1157,7 +1214,17 @@ try {
             // Bulan sebelum aplikasi (arsip Excel): belum ada opsi "Bulan Lembur", baca dari Payroll Lembur.
             $rows = $bln < substr(LEMBUR_MULAI, 0, 7) ? [] : query(DS_ABSENSI, ['filter' => ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]], 'page_size' => 100]);
             if ($bln < substr(LEMBUR_MULAI, 0, 7)) {
-                $ar = lemburArsip($bln);
+                // Izin/cuti yang disetujui di database Cuti (tanpa baris absen masuk): ikut dihitung "Izin/sakit/cuti".
+            $hadirTgl = [];
+            foreach ($rows as $x) { $o = rowOut($x, true); if ($o['m'] !== '' || ($o['s'] !== '' && $o['s'] !== 'Hadir')) $hadirTgl[nid($o['id'])][substr($o['t'], 0, 10)] = 1; }
+            foreach (cutiPadaTanggal($a, min($b, $today)) as $id => $ds) {
+                foreach ($ds as $t => $j) {
+                    if (isset($hadirTgl[$id][$t]) || !isset(hariKerjaList($t, $t)[$t])) continue;
+                    $per[$id] ??= ['id' => $id, 'hadir' => 0, 'telat' => 0, 'mTelat' => 0, 'luar' => 0, 'tanpaPulang' => 0, 'izin' => 0, 'lembur' => 0, 'nLembur' => 0, 'menit' => 0];
+                    $per[$id]['izin']++;
+                }
+            }
+            $ar = lemburArsip($bln);
                 if (!$ar) out(['ok' => true, 'arsip' => true, 'bulan' => $bln, 'label' => $label, 'mulai' => "$bln-01", 'akhir' => date('Y-m-t', strtotime("$bln-01")), 'total' => 0, 'kali' => 0, 'status' => 'tidak ada data', 'catatan' => 'Belum ada rekap lembur untuk bulan ini.', 'rows' => []]);
             }
             if (!$rows && ($ar = $ar ?? lemburArsip($bln))) {
@@ -1247,7 +1314,7 @@ try {
             $tgl = p('tgl', $today);
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) $tgl = $today;
             $rows = query(DS_ABSENSI, ['filter' => ['property' => 'Tanggal', 'date' => ['equals' => $tgl]], 'page_size' => 100]);
-            out(['ok' => true, 'tgl' => $tgl, 'rows' => array_map(fn($x) => rowOut($x, true), $rows)]);
+            out(['ok' => true, 'tgl' => $tgl, 'rows' => array_map(fn($x) => rowOut($x, true), $rows), 'cuti' => cutiPadaTanggal($tgl, $tgl)]);
 
         /* ---------- Cuti: saldo, pengajuan saya, persetujuan ---------- */
         case 'cuti_saya':
@@ -1281,7 +1348,17 @@ try {
                 ]],
                 'sorts' => [['timestamp' => 'last_edited_time', 'direction' => 'descending']], 'page_size' => 40,
             ]);
-            out(['ok' => true, 'me' => $kid, 'pending' => array_map('cutiOut', $pend), 'done' => array_map('cutiOut', $done['results'] ?? [])]);
+            $saldo = [];
+            try {
+                $pk = pemakaianCuti(null); $th = (int)date('Y');
+                foreach (query(DS_KARYAWAN, ['filter' => ['property' => 'Aktif', 'checkbox' => ['equals' => true]], 'page_size' => 100]) as $e) {
+                    if (chk($e, 'Approver Lembur')) continue; // Direktur
+                    $nm = txt($e, 'Nama Lengkap') ?: txt($e, 'Nama'); if ($nm === '') continue;
+                    $saldo[] = ['nama' => $nm] + saldoDari($e, $pk[nid($e['id'])] ?? [], $th);
+                }
+                usort($saldo, fn($a, $b) => strcmp($a['nama'], $b['nama']));
+            } catch (Throwable $e) { error_log('saldo semua: ' . $e->getMessage()); }
+            out(['ok' => true, 'me' => $kid, 'pending' => array_map('cutiOut', $pend), 'done' => array_map('cutiOut', $done['results'] ?? []), 'saldo' => $saldo]);
 
         case 'cuti_putus':
             if (!isHrd($k) && !isDir($k)) fail('Anda tidak punya akses persetujuan cuti.');
