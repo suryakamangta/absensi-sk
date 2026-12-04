@@ -175,7 +175,7 @@ nav button{position:relative}
         <div id="ctDone"></div>
         <div class="sec">Sisa cuti tahunan karyawan <span id="ctAllTh"></span></div>
         <div style="overflow-x:auto"><table class="sumtb" id="ctAll"></table></div>
-        <div class="foot" style="text-align:left">Jatah 12 hari. 2026: dipotong cuti &amp; izin (rekap absen + pengajuan disetujui). Sisa maks. 4 hari dibawa ke tahun berikutnya.</div>
+        <div class="foot" style="text-align:left">Jatah 12 hari. Dipotong cuti &amp; izin (rekap absen + pengajuan disetujui). Sisa maks. 4 hari dibawa ke tahun berikutnya.</div>
       </div>
       <div class="card" id="ctSaldoCard">
         <h3>Cuti tahunan <span id="ctTahun"></span></h3>
@@ -356,7 +356,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.8'
+  VERSION: '1.8.9'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -870,7 +870,7 @@ async function batalCuti(pid, btn){
 function renderSaldo(sd){
   if(!sd) return;
   $('ctTahun').textContent=sd.tahun; $('ctSisa').textContent=sd.sisa; $('ctPakai').textContent=sd.terpakai; $('ctJatah').textContent=sd.jatah; $('ctCarry').textContent=sd.carry||0;
-  $('ctNote').textContent=(sd.menunggu?`${sd.menunggu} hari masih menunggu persetujuan. `:'')+`Periode 1 Jan – 31 Des ${sd.tahun}. Sisa yang tidak diambil dibawa ke tahun berikutnya maks. ${sd.carry_max||4} hari dan tidak bisa diuangkan.`+(sd.tahun<=2026?` Tahun ${sd.tahun} cuti & izin ikut memotong jatah.`:'')+` Bisa dibawa ke ${sd.tahun+1}: ${sd.carry_depan??Math.min(sd.carry_max||4,sd.sisa)} hari.`;
+  $('ctNote').textContent=(sd.menunggu?`${sd.menunggu} hari masih menunggu persetujuan. `:'')+`Periode 1 Jan – 31 Des ${sd.tahun}. Sisa yang tidak diambil dibawa ke tahun berikutnya maks. ${sd.carry_max||4} hari dan tidak bisa diuangkan.`+' Cuti & izin sama-sama memotong jatah.'+` Bisa dibawa ke ${sd.tahun+1}: ${sd.carry_depan??Math.min(sd.carry_max||4,sd.sisa)} hari.`;
 }
 async function loadCuti(){
   const dir=!!S.user.appr;

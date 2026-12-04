@@ -629,14 +629,14 @@ function cutiOut(array $x): array {
  * Kolom "Jatah Cuti <tahun>" (angka) di Karyawan, bila diisi, mengganti jatah bawaan tahun itu.
  * Yang mengurangi jatah:
  *  - pengajuan "Cuti Tahunan" yang disetujui (database Cuti);
- *  - khusus 2026 (sebelum aturan 2027): juga "Izin" yang disetujui, serta hari berstatus Cuti/Izin di rekap Absensi
- *    (arsip mesin finger & input HRD). Cuti duka/kedukaan dan Sakit tidak mengurangi.
+ *  - "Izin" yang disetujui (izin = mendadak, cuti = direncanakan; keduanya memotong jatah), serta hari berstatus
+ *    Cuti/Izin di rekap Absensi (arsip mesin finger & input HRD). Cuti duka/kedukaan dan Sakit tidak mengurangi.
  * Dihitung per hari kerja (tanggal merah/cuti bersama & Sabtu–Minggu tidak dihitung, ½ hari kerja = 0,5); tanggal yang sama tidak dihitung dua kali.
  */
 const CUTI_MULAI_TAHUN = 2026;
 const CUTI_JATAH = 12;
 const CUTI_CARRY_MAX = 4;
-const CUTI_IZIN_POTONG_SAMPAI = 2026;   // sampai tahun ini Izin ikut memotong jatah cuti
+const CUTI_IZIN_POTONG_SAMPAI = 9999;   // Izin (mendadak) selalu memotong jatah cuti tahunan
 const HARI_SETENGAH = ['2026-05-15'];   // ½ hari kerja
 function jatahCuti(array $k, int $y): int {
     $v = num($k, "Jatah Cuti $y");
