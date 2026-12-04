@@ -422,7 +422,6 @@ function lemburArsip(string $ym): ?array {
     return $a;
 }
 const LEMBUR_MUNDUR_HARI = 40;
-const RIWAYAT_LEMBUR_HARI = 40; // riwayat keputusan lembur untuk Direktur/HRD
 const LEMBUR_MULAI = '2026-10-30'; // sebelum ini periode lembur sudah tutup buku & dibayar
 const LEMBUR_MAJU_HARI = 30;          // pengajuan di muka paling jauh 30 hari ke depan
 const LEMBUR_LIBUR_H1 = '2026-12-01'; // mulai tgl ini lembur Sabtu/Minggu/tgl merah wajib diajukan paling lambat H-1
@@ -1165,6 +1164,9 @@ try {
                 'filter' => ['property' => 'Status Lembur', 'select' => ['equals' => 'Diajukan']],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'ascending']], 'page_size' => 100,
             ]);
+            // Riwayat keputusan per bulan kalender (tgl 1 s/d akhir bulan). Param 'rbulan' = YYYY-MM, default bulan ini.
+            $rb = preg_match('/^\d{4}-\d{2}$/', p('rbulan')) ? p('rbulan') : date('Y-m');
+            $rwA = $rb . '-01'; $rwB = date('Y-m-t', strtotime($rwA));
             $done = query(DS_ABSENSI, [
                 'filter' => ['and' => [
                     ['or' => [
@@ -1172,12 +1174,13 @@ try {
                         ['property' => 'Status Lembur', 'select' => ['equals' => 'Ditolak']],
                         ['property' => 'Disetujui Direktur', 'checkbox' => ['equals' => true]],
                     ]],
-                    ['property' => 'Tanggal', 'date' => ['on_or_after' => date('Y-m-d', strtotime('-' . RIWAYAT_LEMBUR_HARI . ' days'))]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_after' => $rwA]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_before' => $rwB]],
                 ]],
                 'sorts' => [['property' => 'Tanggal', 'direction' => 'descending']], 'page_size' => 100,
             ]);
             $pend = array_values(array_filter($pend, fn($x) => sel($x, 'Status Lembur') === 'Diajukan')); // yang sudah dicentang di Notion tidak menunggu lagi
-            out(['ok' => true, 'me' => $kid, 'appr' => chk($k, 'Approver Lembur') ? 1 : 0, 'pending' => array_map('lemburOut', $pend), 'hari' => RIWAYAT_LEMBUR_HARI,
+            out(['ok' => true, 'me' => $kid, 'appr' => chk($k, 'Approver Lembur') ? 1 : 0, 'pending' => array_map('lemburOut', $pend), 'rbulan' => $rb, 'rmulai' => $rwA, 'rakhir' => $rwB,
                 'done' => array_map('lemburOut', array_values(array_filter($done, fn($x) => in_array(sel($x, 'Status Lembur'), ['Disetujui', 'Ditolak'], true))))]);
 
         case 'lembur_putus':
