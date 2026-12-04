@@ -224,7 +224,9 @@ nav button{position:relative}
         </div>
       </div>
       <div class="card hidden" id="lbDoneCard">
-        <h3>Riwayat keputusan (<span id="lbDoneHari">40</span> hari terakhir)</h3>
+        <h3>Riwayat keputusan</h3>
+        <select id="lbDoneBulan"></select>
+        <div class="foot" id="lbDonePer" style="text-align:left;margin:6px 0 8px"></div>
         <div id="lbDoneSum"></div>
         <div id="lbDone"></div>
       </div>
@@ -607,7 +609,7 @@ async function loadLembur(){
   if(dir) $('lbPotCard').classList.add('hidden'); else loadPotensi();
   $('lbSaya').innerHTML='<div class="empty">Memuat…</div>';
   const jobs=[dir?Promise.resolve({ok:true,rows:[]}):api({action:'lembur_saya', id:S.user.id, pin:S.user.pin})];
-  if(S.user.lview) jobs.push(api({action:'lembur_list', id:S.user.id, pin:S.user.pin}));
+  if(S.user.lview){ initDoneBulan(); jobs.push(api({action:'lembur_list', id:S.user.id, pin:S.user.pin, rbulan:$('lbDoneBulan').value})); }
   try{
     const [a,b]=await Promise.all(jobs);
     if(!a.ok){ if(/PIN/.test(a.msg||'')) return logout(a.msg); throw new Error(a.msg); }
@@ -635,7 +637,7 @@ async function loadLembur(){
       $('lbApprInfo').textContent = canAct ? `${pend.length} pengajuan menunggu persetujuan Anda.` : `Info HRD — ${pend.length} pengajuan menunggu persetujuan Pak Richard.`;
       $('lbPending').innerHTML = pend.length ? pend.map(x=>lbCard(x,b.me,canAct)).join('') : '<div class="empty">Tidak ada pengajuan yang menunggu.</div>';
       $('lbDone').innerHTML = done.length ? done.map(x=>lbCard(x,b.me,false)).join('') : '<div class="empty">Belum ada.</div>';
-      if(b.hari) $('lbDoneHari').textContent=b.hari; $('lbDoneSum').innerHTML=ringkasKeputusan(done);
+      if(b.rmulai) $('lbDonePer').textContent=`Periode ${fmtTgl(b.rmulai)} s/d ${fmtTgl(b.rakhir)}`; $('lbDoneSum').innerHTML=ringkasKeputusan(done);
       setBadge(pend.length);
       $('lbSumCard').classList.remove('hidden'); $('lbDoneCard').classList.remove('hidden');
       $('lbXlsBox').classList.toggle('hidden', !(S.user.hrd||S.user.appr));
@@ -643,6 +645,13 @@ async function loadLembur(){
       loadRingkasan();
     }
   }catch(e){ toast(e.message,'err'); }
+}
+// Pilihan bulan riwayat keputusan: bulan kalender (1 s/d akhir bulan), default bulan ini.
+function initDoneBulan(){
+  const sel=$('lbDoneBulan'); if(sel.options.length) return;
+  const d=new Date(); let y=d.getFullYear(), m=d.getMonth()+1; const o=[];
+  for(let i=0;i<12;i++){ o.push(`<option value="${y}-${pad(m)}">${BLN[m-1]} ${y}</option>`); m--; if(m<1){m=12;y--;} if(y<2026) break; }
+  sel.innerHTML=o.join(''); sel.onchange=loadLembur;
 }
 function initBulan(){
   // periode lembur berjalan (lihat periodeLembur)
@@ -661,7 +670,7 @@ function ringkasKeputusan(done){
   rows.forEach(r=>Object.keys(T).forEach(f=>T[f]+=r[f]));
   const acc=T.S+T.M+T.W+T.L;
   return `<div class="foot" style="text-align:left;margin:0 0 6px"><b>${acc}</b> disetujui · <b>${T.tolak}</b> ditolak · total <b>${rupiah(T.rp)}</b></div>
-  <div style="overflow-x:auto;margin-bottom:10px"><table class="sumtb"><tr><th>Nama</th><th>Sore</th><th>Malam</th><th>Wknd</th><th>Lain</th><th>Ditolak</th><th>Total (Rp)</th></tr>`+
+  <div style="overflow-x:auto;margin-bottom:10px"><table class="sumtb"><tr><th>Nama</th><th>Sore</th><th>Malam</th><th>Wknd</th><th>Flat</th><th>Ditolak</th><th>Total (Rp)</th></tr>`+
   rows.map(r=>`<tr><td>${esc(r.nama)}</td><td>${r.S||''}</td><td>${r.M||''}</td><td>${r.W||''}</td><td>${r.L||''}</td><td>${r.tolak||''}</td><td><b>${k(r.rp)}</b></td></tr>`).join('')+
   `<tr class="tot"><td>Total</td><td>${T.S}</td><td>${T.M}</td><td>${T.W}</td><td>${T.L}</td><td>${T.tolak}</td><td>${k(T.rp)}</td></tr></table></div>`;
 }
