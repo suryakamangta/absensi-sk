@@ -636,7 +636,10 @@ async function loadLembur(){
       $('lbApprTitle').textContent = canAct ? 'Pengajuan lembur tim' : 'Pengajuan lembur karyawan';
       $('lbApprInfo').textContent = canAct ? `${pend.length} pengajuan menunggu persetujuan Anda.` : `Info HRD — ${pend.length} pengajuan menunggu persetujuan Pak Richard.`;
       $('lbPending').innerHTML = pend.length ? pend.map(x=>lbCard(x,b.me,canAct)).join('') : '<div class="empty">Tidak ada pengajuan yang menunggu.</div>';
-      $('lbDone').innerHTML = done.length ? done.map(x=>lbCard(x,b.me,false)).join('') : '<div class="empty">Belum ada.</div>';
+      // Riwayat dikelompokkan per karyawan: klik nama untuk membuka daftarnya.
+      const perNama={}; done.forEach(x=>(perNama[x.nama]=perNama[x.nama]||[]).push(x));
+      $('lbDone').innerHTML = done.length ? Object.keys(perNama).sort((a,b)=>a.localeCompare(b)).map(n=>{ const xs=perNama[n], ok=xs.filter(x=>x.st==='Disetujui'), tol=xs.length-ok.length, rp=ok.reduce((a,x)=>a+(+x.nm||0),0);
+        return `<details class="bln"><summary><b>${esc(n)}</b><small>${ok.length} disetujui${tol?` · ${tol} ditolak`:''} · ${rupiah(rp)}</small></summary><div class="list">${xs.map(x=>lbCard(x,b.me,false)).join('')}</div></details>`; }).join('') : '<div class="empty">Belum ada keputusan di bulan ini.</div>';
       if(b.rmulai) $('lbDonePer').textContent=`Periode ${fmtTgl(b.rmulai)} s/d ${fmtTgl(b.rakhir)}`; $('lbDoneSum').innerHTML=ringkasKeputusan(done);
       setBadge(pend.length);
       $('lbSumCard').classList.remove('hidden'); $('lbDoneCard').classList.remove('hidden');
