@@ -711,6 +711,8 @@ function saldoDari(array $k, array $pk, int $th): array {
         'sisa' => $sisa, 'carry_max' => CUTI_CARRY_MAX, 'carry_depan' => min(CUTI_CARRY_MAX, $sisa)];
 }
 /** Izin/cuti yang sudah DISETUJUI pada rentang tanggal: [karyawanId(tanpa -)][tanggal] => jenis. */
+/** Kelompok jenis: Izin / Sakit / Cuti. */
+function jenisKey(string $j): string { return stripos($j, 'sakit') !== false && stripos($j, 'cuti') === false ? 'nSakit' : (stripos($j, 'cuti') !== false ? 'nCuti' : 'nIzin'); }
 function cutiPadaTanggal(string $a, string $b): array {
     $o = [];
     try {
@@ -726,6 +728,12 @@ function cutiPadaTanggal(string $a, string $b): array {
         }
     } catch (Throwable $e) { error_log('cutiPadaTanggal: ' . $e->getMessage()); }
     return $o;
+}
+/** Tulis sisa cuti tahun berjalan ke kolom "Sisa Cuti Tahunan" di Karyawan (hanya bila berubah). */
+function syncSisaCuti(array $e, array $sd): void {
+    if (num($e, 'Sisa Cuti Tahunan') !== null && abs((float)num($e, 'Sisa Cuti Tahunan') - (float)$sd['sisa']) < 0.01) return;
+    try { notion('PATCH', '/v1/pages/' . $e['id'], ['properties' => ['Sisa Cuti Tahunan' => ['number' => $sd['sisa']]]]); }
+    catch (Throwable $ex) { error_log('syncSisaCuti: ' . $ex->getMessage()); }
 }
 function saldoCuti(array $k, ?int $th = null): array {
     $th = $th ?? (int)date('Y');
@@ -1214,17 +1222,7 @@ try {
             // Bulan sebelum aplikasi (arsip Excel): belum ada opsi "Bulan Lembur", baca dari Payroll Lembur.
             $rows = $bln < substr(LEMBUR_MULAI, 0, 7) ? [] : query(DS_ABSENSI, ['filter' => ['property' => 'Bulan Lembur', 'select' => ['equals' => $label]], 'page_size' => 100]);
             if ($bln < substr(LEMBUR_MULAI, 0, 7)) {
-                // Izin/cuti yang disetujui di database Cuti (tanpa baris absen masuk): ikut dihitung "Izin/sakit/cuti".
-            $hadirTgl = [];
-            foreach ($rows as $x) { $o = rowOut($x, true); if ($o['m'] !== '' || ($o['s'] !== '' && $o['s'] !== 'Hadir')) $hadirTgl[nid($o['id'])][substr($o['t'], 0, 10)] = 1; }
-            foreach (cutiPadaTanggal($a, min($b, $today)) as $id => $ds) {
-                foreach ($ds as $t => $j) {
-                    if (isset($hadirTgl[$id][$t]) || !isset(hariKerjaList($t, $t)[$t])) continue;
-                    $per[$id] ??= ['id' => $id, 'hadir' => 0, 'telat' => 0, 'mTelat' => 0, 'luar' => 0, 'tanpaPulang' => 0, 'izin' => 0, 'lembur' => 0, 'nLembur' => 0, 'menit' => 0];
-                    $per[$id]['izin']++;
-                }
-            }
-            $ar = lemburArsip($bln);
+                $ar = lemburArsip($bln);
                 if (!$ar) out(['ok' => true, 'arsip' => true, 'bulan' => $bln, 'label' => $label, 'mulai' => "$bln-01", 'akhir' => date('Y-m-t', strtotime("$bln-01")), 'total' => 0, 'kali' => 0, 'status' => 'tidak ada data', 'catatan' => 'Belum ada rekap lembur untuk bulan ini.', 'rows' => []]);
             }
             if (!$rows && ($ar = $ar ?? lemburArsip($bln))) {
@@ -1323,7 +1321,8 @@ try {
                 'sorts' => [['property' => 'Tanggal Cuti', 'direction' => 'descending']],
                 'page_size' => 30,
             ]);
-            out(['ok' => true, 'saldo' => isDir($k) ? null : saldoCuti($k), 'rows' => array_map('cutiOut', $rows['results'] ?? [])]);
+            $sd = isDir($k) ? null : saldoCuti($k); if ($sd) syncSisaCuti($k, $sd);
+            out(['ok' => true, 'saldo' => $sd, 'rows' => array_map('cutiOut', $rows['results'] ?? [])]);
 
         case 'cuti_batal':
             try { $row = notion('GET', '/v1/pages/' . p('row')); } catch (NotFound $e) { fail('Pengajuan tidak ditemukan.'); }
@@ -1354,7 +1353,9 @@ try {
                 foreach (query(DS_KARYAWAN, ['filter' => ['property' => 'Aktif', 'checkbox' => ['equals' => true]], 'page_size' => 100]) as $e) {
                     if (chk($e, 'Approver Lembur')) continue; // Direktur
                     $nm = txt($e, 'Nama Lengkap') ?: txt($e, 'Nama'); if ($nm === '') continue;
-                    $saldo[] = ['nama' => $nm] + saldoDari($e, $pk[nid($e['id'])] ?? [], $th);
+                    $sd = saldoDari($e, $pk[nid($e['id'])] ?? [], $th);
+                    syncSisaCuti($e, $sd);
+                    $saldo[] = ['nama' => $nm] + $sd;
                 }
                 usort($saldo, fn($a, $b) => strcmp($a['nama'], $b['nama']));
             } catch (Throwable $e) { error_log('saldo semua: ' . $e->getMessage()); }
@@ -1383,6 +1384,7 @@ try {
                 }
             }
             notion('PATCH', '/v1/pages/' . $row['id'], ['properties' => $props]);
+            if ($st === 'Disetujui') { try { $e = notion('GET', '/v1/pages/' . $c['id']); syncSisaCuti($e, saldoCuti($e)); } catch (Throwable $ex) { error_log('sync sisa: ' . $ex->getMessage()); } }
             out(['ok' => true, 'msg' => "{$c['jenis']} {$c['nama']} $st."]);
 
         /* ---------- Slip gaji (wajib ketik ulang PIN) ---------- */
@@ -1564,10 +1566,10 @@ try {
                 ['property' => 'Tanggal', 'date' => ['on_or_after' => $a]],
                 ['property' => 'Tanggal', 'date' => ['on_or_before' => $b]],
             ]], 'page_size' => 100]);
-            $per = [];
+            $per = []; $adaTgl = [];
             foreach ($rows as $x) {
                 $o = rowOut($x, true); $id = nid($o['id']); if ($id === '') continue;
-                $per[$id] ??= ['id' => $o['id'], 'hadir' => 0, 'telat' => 0, 'mTelat' => 0, 'luar' => 0, 'tanpaPulang' => 0, 'izin' => 0, 'lembur' => 0, 'nLembur' => 0, 'menit' => 0];
+                $per[$id] ??= ['id' => $o['id'], 'hadir' => 0, 'telat' => 0, 'mTelat' => 0, 'luar' => 0, 'tanpaPulang' => 0, 'izin' => 0, 'nIzin' => 0, 'nCuti' => 0, 'nSakit' => 0, 'lembur' => 0, 'nLembur' => 0, 'menit' => 0];
                 $q = &$per[$id];
                 if ($o['m'] !== '') {
                     $q['hadir']++;
@@ -1577,9 +1579,18 @@ try {
                     if ($o['k'] !== '' && preg_match('/^(\d{1,2}):(\d{2})/', $o['m'], $m1) && preg_match('/^(\d{1,2}):(\d{2})/', $o['k'], $m2)) {
                         $d = ($m2[1] * 60 + $m2[2]) - ($m1[1] * 60 + $m1[2]); if ($d < 0) $d += 1440; $q['menit'] += $d;
                     }
-                } elseif ($o['s'] !== '' && $o['s'] !== 'Hadir') $q['izin']++;
+                } elseif ($o['s'] !== '' && $o['s'] !== 'Hadir') { $q['izin']++; $q[jenisKey($o['s'])]++; $adaTgl[$id][substr($o['t'], 0, 10)] = 1; }
+                if ($o['m'] !== '') $adaTgl[$id][substr($o['t'], 0, 10)] = 1;
                 if ($o['st'] === 'Disetujui') { $q['lembur']++; $q['nLembur'] += (float)($o['nm'] !== '' ? $o['nm'] : 0); }
                 unset($q);
+            }
+            // Izin/cuti/sakit yang DISETUJUI di database Cuti pada hari tanpa absen: ikut dihitung.
+            foreach (cutiPadaTanggal($a, min($b, $today)) as $id => $ds) {
+                foreach ($ds as $t => $j) {
+                    if (isset($adaTgl[$id][$t]) || !hariKerjaList($t, $t)) continue;
+                    $per[$id] ??= ['id' => $id, 'hadir' => 0, 'telat' => 0, 'mTelat' => 0, 'luar' => 0, 'tanpaPulang' => 0, 'izin' => 0, 'nIzin' => 0, 'nCuti' => 0, 'nSakit' => 0, 'lembur' => 0, 'nLembur' => 0, 'menit' => 0];
+                    $per[$id]['izin']++; $per[$id][jenisKey($j)]++;
+                }
             }
             $ar = lemburArsip($bln);
             out(['ok' => true, 'bulan' => $bln, 'mulai' => $a, 'akhir' => $b, 'hariKerja' => $hk, 'rows' => array_values($per),

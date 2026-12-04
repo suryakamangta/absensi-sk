@@ -356,7 +356,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.7'
+  VERSION: '1.8.8'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -924,7 +924,7 @@ async function loadRekapBulan(){
     $('rbHadir').textContent=list.length&&hk?Math.round(sumP/list.length*100)+'%':'-'; $('rbTelat').textContent=totT; if(!totL&&r.lemburArsip) totL=+r.lemburArsip.total||0; $('rbLembur').textContent=totL?'Rp '+Math.round(totL/1000).toLocaleString('id-ID')+'rb':'0';
     list.sort((a,b)=>b.x.telat-a.x.telat||a.e.n.localeCompare(b.e.n));
     $('rbList').innerHTML = list.length ? list.map(({e,x})=>{ const pct=hk?Math.min(100,Math.round(x.hadir/hk*100)):0, alpa=Math.max(0,hk-x.hadir-x.izin);
-      const tags=[]; if(x.telat) tags.push(`<span class="tag warn">Telat ${x.telat}x · ${x.mTelat}m</span>`); if(x.izin) tags.push(`<span class="tag blue">Izin/sakit/cuti ${x.izin}</span>`); if(alpa) tags.push(`<span class="tag bad">Tanpa data ${alpa}</span>`); if(x.tanpaPulang) tags.push(`<span class="tag bad">Lupa pulang ${x.tanpaPulang}</span>`); if(x.luar) tags.push(`<span class="tag">Luar radius ${x.luar}</span>`); if(x.lembur) tags.push(`<span class="tag ok">Lembur ${x.lembur}x · ${rupiah(x.nLembur)}</span>`);
+      const tags=[]; if(x.telat) tags.push(`<span class="tag warn">Telat ${x.telat}x · ${x.mTelat}m</span>`); if(x.nIzin) tags.push(`<span class="tag blue">Izin ${x.nIzin}x</span>`); if(x.nCuti) tags.push(`<span class="tag blue">Cuti ${x.nCuti}x</span>`); if(x.nSakit) tags.push(`<span class="tag blue">Sakit ${x.nSakit}x</span>`); if(x.izin&&!(x.nIzin||x.nCuti||x.nSakit)) tags.push(`<span class="tag blue">Izin/sakit/cuti ${x.izin}</span>`); if(alpa) tags.push(`<span class="tag bad">Tanpa data ${alpa}</span>`); if(x.tanpaPulang) tags.push(`<span class="tag bad">Lupa pulang ${x.tanpaPulang}</span>`); if(x.luar) tags.push(`<span class="tag">Luar radius ${x.luar}</span>`); if(x.lembur) tags.push(`<span class="tag ok">Lembur ${x.lembur}x · ${rupiah(x.nLembur)}</span>`);
       const jam=x.hadir&&x.menit?`${Math.floor(x.menit/60)} jam`:'';
       return `<div class="lb"><div class="h"><b>${esc(e.n)}</b><span style="font-variant-numeric:tabular-nums">${x.hadir}/${hk} hari</span></div><div class="bar"><i style="width:${pct}%"></i></div><div class="meta" style="margin-top:6px">${tags.join(' ')||'<span class="tag ok">Lengkap</span>'}${jam?` · total kerja ${jam}`:''}</div></div>`; }).join('') : '<div class="empty">Tidak ada data.</div>';
   }catch(e){ $('rbList').innerHTML=`<div class="empty">${esc(e.message)}</div>`; }
