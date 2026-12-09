@@ -13,6 +13,7 @@ date_default_timezone_set('Asia/Jakarta');
 
 $CFG = require __DIR__ . '/config.php';
 require __DIR__ . '/rekap_lembur.php';
+require __DIR__ . '/hut.php';
 
 /* ---------- Unduh file (lampiran pengumuman, rekap Excel): GET api.php?f=<id>&s=<tanda tangan> ---------- */
 function fileSig(string $id): string { global $CFG; return substr(hash_hmac('sha256', $id, (string)$CFG['notion_token'] . '|sk-file'), 0, 24); }
@@ -1516,6 +1517,7 @@ try {
 
         /* ---------- Pengumuman HRD ---------- */
         case 'info_list':
+            hutCek(); // pengumuman ulang tahun otomatis (sekali per hari mulai 01:00)
             $all = array_values(array_filter(jget('pengumuman.json'), fn($x) => ($x['sampai'] ?? '') === '' || $x['sampai'] >= $today));
             usort($all, fn($a, $b) => strcmp($b['at'], $a['at']));
             $all = array_map(function ($x) { if (!empty($x['lamp']['fid'])) $x['lamp']['url'] = fileUrl($x['lamp']['fid']); unset($x['lamp']['fid']); return $x; }, array_slice($all, 0, 10));

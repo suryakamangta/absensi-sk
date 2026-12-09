@@ -358,7 +358,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.8.9'
+  VERSION: '1.9.0'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -842,7 +842,7 @@ async function loadInfo(){
     const ukuran=n=>n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB';
     INFO_LAMP={}; rows.forEach(x=>{ if(x.lamp&&x.lamp.url) INFO_LAMP[x.id]=x.lamp.url; });
     const lamp=x=>x.lamp&&x.lamp.url?`<button class="lamp" onclick="openFile(INFO_LAMP['${x.id}'])"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.9-2.9l8.3-8.3"/></svg><span>${esc(x.lamp.nama)}</span><small>${(x.lamp.ext||'').toUpperCase()} · ${ukuran(x.lamp.size||0)}</small></button>`:'';
-    const html=rows.map(x=>`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p>${esc(x.isi)}</p>`:''}${lamp(x)}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
+    const html=rows.map(x=>`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p style="white-space:pre-line">${esc(x.isi)}</p>`:''}${lamp(x)}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
     document.querySelectorAll('.infoCard').forEach(c=>{ c.classList.toggle('hidden', !rows.length); c.querySelector('.infoList').innerHTML=html; });
     if($('inList')) $('inList').innerHTML = rows.length ? rows.map(x=>`<div class="kv"><span>${esc(x.judul)}<br><small>${esc(x.at)}</small></span><b><button class="mini red" onclick="hapusInfo('${x.id}',this)">Hapus</button></b></div>`).join('') : '<div class="empty">Belum ada pengumuman.</div>';
   }catch(e){}
