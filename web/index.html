@@ -358,7 +358,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.1'
+  VERSION: '1.9.2'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -1144,6 +1144,24 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if(ses&&ses.id&&ses.pin){ S.user=ses; if(ses.lok) setLokasi(ses.lok); enterApp({}); api({action:'login',id:ses.id,pin:ses.pin}).then(r=>{ if(r.ok){ const was=!!S.user.appr; S.user.rekap=!!r.rekap; S.user.appr=!!r.appr; S.user.lview=!!r.lview; S.user.hrd=!!r.hrd; S.user.nama=r.nama; S.user.jk=r.jk||''; setBadge(r.pending||0); store.set('sk_session',S.user); $('uNama').textContent=r.nama; applyRole(); syncReminder(r); if(was!==S.user.appr) enterApp(r);} else logout(r.msg); }).catch(()=>{}); }
   else { $('login').classList.remove('hidden'); loadKaryawan(); }
 });
+
+/* ---------- Update otomatis: cek versi terbaru di server, bersihkan cache & muat ulang ---------- */
+async function cekUpdate(){
+  try{
+    const html=await (await fetch('index.html?v='+Date.now(),{cache:'no-store'})).text();
+    const v=(html.match(/VERSION:\s*'([^']+)'/)||[])[1];
+    if(!v||v===CFG.VERSION) return;
+    if(sessionStorage.getItem('sk_upd')===v) return; // sudah dicoba, hindari reload berulang
+    sessionStorage.setItem('sk_upd',v);
+    try{ toast('Memperbarui aplikasi ke versi '+v+'…','ok'); }catch(e){}
+    try{ if('caches' in window){ for(const k of await caches.keys()) await caches.delete(k); } }catch(e){}
+    try{ if(navigator.serviceWorker){ for(const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } }catch(e){}
+    setTimeout(()=>{ const u=new URL(location.href); u.searchParams.set('v',v); location.replace(u.toString()); },800);
+  }catch(e){}
+}
+setTimeout(cekUpdate,3000);
+setInterval(cekUpdate,30*60*1000);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') cekUpdate(); });
 </script>
 </body>
 </html>
