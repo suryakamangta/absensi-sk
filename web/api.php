@@ -1326,7 +1326,28 @@ try {
                 'page_size' => 30,
             ]);
             $sd = isDir($k) ? null : saldoCuti($k); if ($sd) syncSisaCuti($k, $sd);
-            out(['ok' => true, 'saldo' => $sd, 'rows' => array_map('cutiOut', $rows['results'] ?? [])]);
+            // Riwayat izin/sakit/cuti tahun berjalan: rekap absen (Status Kehadiran) + pengajuan yang disetujui.
+            $th = (int)date('Y'); $riw = [];
+            try {
+                $abs = query(DS_ABSENSI, ['filter' => ['and' => [
+                    ['property' => 'Karyawan', 'relation' => ['contains' => $kid]],
+                    ['or' => [['property' => 'Status Kehadiran', 'select' => ['equals' => 'Cuti']], ['property' => 'Status Kehadiran', 'select' => ['equals' => 'Izin']], ['property' => 'Status Kehadiran', 'select' => ['equals' => 'Sakit']]]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_after' => "$th-01-01"]],
+                    ['property' => 'Tanggal', 'date' => ['on_or_before' => "$th-12-31"]],
+                ]], 'page_size' => 100]);
+                foreach ($abs as $x) {
+                    $t = substr($x['properties']['Tanggal']['date']['start'] ?? '', 0, 10); if ($t === '') continue;
+                    $cat = txt($x, 'Catatan'); $j = sel($x, 'Status Kehadiran');
+                    if (preg_match('/duka/i', $cat)) $j = 'Cuti Duka';
+                    $riw[$t] = ['t' => $t, 'jenis' => $j, 'ket' => trim(preg_replace('/\s*\(mesin finger\)|Hari libur;?\s*/i', '', $cat))];
+                }
+                foreach ($rows['results'] ?? [] as $x) {
+                    $c = cutiOut($x); if ($c['st'] !== 'Disetujui' || $c['mulai'] === '') continue;
+                    foreach (hariKerjaList($c['mulai'], $c['selesai']) as $t => $w) if ((int)substr($t, 0, 4) === $th) $riw[$t] = ['t' => $t, 'jenis' => $c['jenis'], 'ket' => $c['alasan']];
+                }
+            } catch (Throwable $e) { error_log('riwayat cuti: ' . $e->getMessage()); }
+            ksort($riw);
+            out(['ok' => true, 'saldo' => $sd, 'rows' => array_map('cutiOut', $rows['results'] ?? []), 'riwayat' => array_values($riw), 'tahunRiwayat' => $th]);
 
         case 'cuti_batal':
             try { $row = notion('GET', '/v1/pages/' . p('row')); } catch (NotFound $e) { fail('Pengajuan tidak ditemukan.'); }

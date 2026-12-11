@@ -201,6 +201,7 @@ nav button{position:relative}
         <button class="btn" id="btnIzin">Kirim pengajuan</button>
         <div class="foot">Pengajuan masuk ke HRIS dengan status "Diajukan" dan menunggu persetujuan HRD / Pak Richard.</div>
       </div>
+      <div class="card" id="ctRiwCard"><h3>Izin / sakit / cuti <span id="ctRiwTh"></span></h3><div id="ctRiwSum" style="margin-bottom:8px"></div><div class="list" id="ctRiw"><div class="empty">Memuat…</div></div></div>
       <div class="card" id="ctSayaCard"><h3>Pengajuan saya</h3><div class="list" id="ctSaya"><div class="empty">Memuat…</div></div></div>
     </div>
 
@@ -358,7 +359,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.2'
+  VERSION: '1.9.3'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -886,13 +887,17 @@ function renderSaldo(sd){
 }
 async function loadCuti(){
   const dir=!!S.user.appr;
-  ['ctSaldoCard','izFormCard','ctSayaCard'].forEach(c=>$(c).classList.toggle('hidden', dir));
+  ['ctSaldoCard','izFormCard','ctSayaCard','ctRiwCard'].forEach(c=>$(c).classList.toggle('hidden', dir));
   const jobs=[dir?Promise.resolve(null):api({action:'cuti_saya', id:S.user.id, pin:S.user.pin})];
   if(isAdm()) jobs.push(api({action:'cuti_list', id:S.user.id, pin:S.user.pin}));
   try{
     const [a,b]=await Promise.all(jobs);
     if(a){ if(!a.ok){ if(/PIN/.test(a.msg||'')) return logout(a.msg); throw new Error(a.msg); }
       renderSaldo(a.saldo);
+      { const rw=a.riwayat||[], grp=j=>/sakit/i.test(j)&&!/cuti/i.test(j)?'Sakit':(/cuti/i.test(j)?'Cuti':'Izin'), n={Izin:0,Sakit:0,Cuti:0}; rw.forEach(x=>n[grp(x.jenis)]++);
+        $('ctRiwTh').textContent=a.tahunRiwayat||'';
+        $('ctRiwSum').innerHTML=`<span class="tag blue">Izin ${n.Izin}x</span> <span class="tag blue">Sakit ${n.Sakit}x</span> <span class="tag blue">Cuti ${n.Cuti}x</span>`;
+        $('ctRiw').innerHTML=rw.length?rw.slice().reverse().map(x=>`<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b>${x.ket?`<small>${esc(x.ket)}</small>`:''}</div><div class="r"><span class="tag blue">${esc(x.jenis)}</span></div></div>`).join(''):'<div class="empty">Belum ada izin/sakit/cuti tahun ini.</div>'; }
       const rows=a.rows||[];
       $('ctSaya').innerHTML = rows.length ? rows.map(x=>`<div class="it"><div class="l"><b>${esc(x.jenis)}</b><small>${rentang(x.mulai,x.selesai)} · ${x.hari} hari kerja${x.alasan?'<br>'+esc(x.alasan):''}</small></div><div class="r">${ctTag(x.st)}${x.st==='Diajukan'?`<br><button class="mini red" style="margin-top:6px" onclick="batalCuti('${x.pid}',this)">Batalkan</button>`:''}</div></div>`).join('') : '<div class="empty">Belum ada pengajuan.</div>';
     }
