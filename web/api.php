@@ -425,10 +425,10 @@ function lemburArsip(string $ym): ?array {
 const LEMBUR_MUNDUR_HARI = 40;
 const LEMBUR_MULAI = '2026-10-30'; // sebelum ini periode lembur sudah tutup buku & dibayar
 const LEMBUR_MAJU_HARI = 30;          // pengajuan di muka paling jauh 30 hari ke depan
-const LEMBUR_LIBUR_H1 = '2026-12-01'; // mulai tgl ini lembur Sabtu/Minggu/tgl merah wajib diajukan paling lambat H-1
+const LEMBUR_LIBUR_H1 = '2026-12-01'; // mulai tgl ini lembur Sabtu/Minggu/tgl merah wajib diajukan paling lambat di hari yang sama
 function hariLibur(string $tgl): bool { return (int)date('N', strtotime($tgl)) >= 6 || in_array($tgl, LIBUR, true); }
-/** Lembur hari libur yang tanggalnya sudah lewat/hari ini dan wajib diajukan H-1. */
-function liburLewatH1(string $tgl, string $today): bool { return hariLibur($tgl) && $tgl >= LEMBUR_LIBUR_H1 && $tgl <= $today; }
+/** Lembur hari libur yang tanggalnya sudah lewat: wajib diajukan paling lambat di hari itu juga (boleh mendadak). */
+function liburLewatH1(string $tgl, string $today): bool { return hariLibur($tgl) && $tgl >= LEMBUR_LIBUR_H1 && $tgl < $today; }
 /** Pengecualian per karyawan (id Notion tanpa strip => tanggal mulai): lembur yang belum dibayar sebelum LEMBUR_MULAI. */
 const LEMBUR_MULAI_KHUSUS = [
     '424a2b015d2281e0abccc30ada5163f2' => '2026-10-27', // William Jefry Soeparno: lembur 27 Okt belum dibayar
@@ -1075,7 +1075,7 @@ try {
             $tgl = p('tgl', $today);
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl)) fail('Tanggal tidak valid.');
             if ($tgl > date('Y-m-d', strtotime('+' . LEMBUR_MAJU_HARI . ' days'))) fail('Pengajuan lembur di muka maksimal ' . LEMBUR_MAJU_HARI . ' hari ke depan.');
-            if (liburLewatH1($tgl, $today)) fail('Lembur hari Sabtu/Minggu/tanggal merah wajib diajukan paling lambat H-1 (sehari sebelumnya). Hubungi HRD bila ada lembur mendadak.');
+            if (liburLewatH1($tgl, $today)) fail('Lembur hari Sabtu/Minggu/tanggal merah wajib diajukan paling lambat di hari yang sama (tidak bisa susulan). Hubungi HRD bila terlewat.');
             if ($tgl < lemburTglMin($kid)) fail('Lembur hanya bisa diajukan mulai tanggal ' . date('d/m/Y', strtotime(lemburTglMin($kid))) . '. Periode bulan sebelumnya sudah difinalisasi HRD (lembur dihitung per bulan, tgl 1 s/d akhir bulan).');
             $alasan = clean(p('alasan'), 300);
             if (mb_strlen($alasan) < 5) fail('Tulis alasan / pekerjaan lembur (min. 5 huruf).');

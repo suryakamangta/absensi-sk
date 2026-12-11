@@ -251,7 +251,7 @@ nav button{position:relative}
         <div class="hint" id="lbHint" style="font-size:12px;margin:6px 0;color:var(--mut)"></div>
         <div class="err" id="lbErr"></div>
         <button class="btn" id="btnLembur">Kirim ke Pak Richard</button>
-        <div class="foot">Bisa diajukan <b>di muka</b> (untuk hari ini / hari berikutnya, maks. 30 hari ke depan) atau susulan. <b>Lembur dihitung per bulan (tgl 1 s/d akhir bulan)</b>: lembur bulan lalu hanya bisa diajukan sampai HRD memfinalisasi periode itu, jadi ajukan sebelum akhir bulan. Lembur <b>Sabtu, Minggu & tanggal merah wajib diajukan paling lambat H-1</b>. Lembur dihitung setelah disetujui Pak Richard. Salah isi alasan atau batal lembur? Tekan <b>Batalkan</b> di daftar pengajuan selama belum diputuskan. Jangan lupa absen pulang setelah selesai lembur.</div>
+        <div class="foot">Bisa diajukan <b>di muka</b> (untuk hari ini / hari berikutnya, maks. 30 hari ke depan) atau susulan. <b>Lembur dihitung per bulan (tgl 1 s/d akhir bulan)</b>: lembur bulan lalu hanya bisa diajukan sampai HRD memfinalisasi periode itu, jadi ajukan sebelum akhir bulan. Lembur <b>Sabtu, Minggu & tanggal merah bisa diajukan di muka atau mendadak di hari yang sama, tetapi tidak bisa susulan</b>. Lembur dihitung setelah disetujui Pak Richard. Salah isi alasan atau batal lembur? Tekan <b>Batalkan</b> di daftar pengajuan selama belum diputuskan. Jangan lupa absen pulang setelah selesai lembur.</div>
       </div>
       <div class="card" id="lbSayaCard"><h3>Pengajuan lembur saya</h3><div class="list" id="lbSaya"><div class="empty">Memuat…</div></div></div>
     </div>
@@ -358,7 +358,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.0'
+  VERSION: '1.9.1'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -536,13 +536,13 @@ async function batalLembur(pid, btn){
 }
 // Potensi lembur: hari dengan absen lewat jam pulang / masuk hari libur yang belum diajukan.
 let POT=[], LB_LIBUR=[], LB_H1='2026-12-01';
-// Petunjuk tanggal pengajuan: di muka / susulan / hari libur wajib H-1.
+// Petunjuk tanggal pengajuan: di muka / susulan / hari libur paling lambat hari yang sama.
 function cekTglLembur(){
   const t=$('lbTgl').value, h=$('lbHint'), b=$('btnLembur'); if(!h) return true;
   const today=ymd(new Date()), d=new Date(t+'T00:00:00'), libur=t&&(d.getDay()===0||d.getDay()===6||LB_LIBUR.includes(t));
   let msg='', ok=true;
   if(!t) msg='';
-  else if(libur && t>=LB_H1 && t<=today){ msg='⛔ Lembur Sabtu/Minggu/tanggal merah wajib diajukan paling lambat H-1. Hubungi HRD bila lembur mendadak.'; ok=false; }
+  else if(libur && t>=LB_H1 && t<today){ msg='⛔ Lembur Sabtu/Minggu/tanggal merah tidak bisa diajukan susulan — ajukan paling lambat di hari yang sama. Hubungi HRD bila terlewat.'; ok=false; }
   else if(libur) msg='📅 Hari libur — pengajuan di muka. Jangan lupa absen masuk & pulang di hari itu.';
   else if(t>today) msg='📅 Pengajuan di muka. Jangan lupa absen pulang setelah selesai lembur.';
   h.textContent=msg; h.style.color=ok?'var(--mut)':'var(--bad)'; b.disabled=!ok; return ok;
