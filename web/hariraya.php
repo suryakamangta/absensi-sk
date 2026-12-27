@@ -1,16 +1,18 @@
 <?php
 /**
  * Ucapan hari raya & hari besar otomatis (aplikasi Absensi SK + halaman depan website).
- * Tayang RAYA_HARI hari, mulai jam RAYA_JAM WIB pada hari H. Gambar kartu: folder hari-raya/<tema>.jpg.
+ * Tayang RAYA_HARI hari di aplikasi dan RAYA_HARI_WEBSITE hari di website, mulai jam RAYA_JAM WIB pada hari H. Gambar kartu: folder hari-raya/<tema>.jpg.
  *
  * TIAP AKHIR TAHUN: tambahkan tanggal tahun berikutnya di RAYA_TANGGAL sesuai SKB 3 Menteri.
+ * Pengecualian: Natal tayang 25 Des sampai diganti kartu Tahun Baru (1 Jan 01:00), di aplikasi dan website.
  * Hari bertanggal tetap (RAYA_TETAP) jalan sendiri setiap tahun.
  * Idulfitri/Iduladha: bila hasil sidang isbat berbeda, ubah tanggalnya di RAYA_TANGGAL.
  */
 declare(strict_types=1);
 
 const RAYA_JAM = 1;    // tayang mulai 01:00 WIB
-const RAYA_HARI = 2;   // lama tayang (hari)
+const RAYA_HARI = 2;   // lama tayang di aplikasi (hari)
+const RAYA_HARI_WEBSITE = 3; // lama tayang di halaman depan website (hari)
 const RAYA_BULAN = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 /** Hari bertanggal tetap: bulan-tanggal => tema */
@@ -98,14 +100,16 @@ function rayaInggris(array $r): array {
         ? $n . (in_array($n % 100, [11, 12, 13], true) ? 'th' : (['th', 'st', 'nd', 'rd'][$n % 10] ?? 'th')) . ' Anniversary' : strtr($r['besar'], RAYA_KET_EN));
     return ['judul' => strtr($j, ['{th}' => date('Y', $t)]), 'isi' => $i, 'besar' => $ket ?: $tglTxt, 'kecil' => $ket ? $tglTxt : '', 'en' => true] + $r;
 }
-/** Hari raya yang sedang tayang sekarang, terbaru lebih dulu. */
-function rayaAktif(?int $now = null): array {
-    $now ??= time(); $o = [];
-    for ($i = 0; $i < RAYA_HARI; $i++) {
+/** Hari raya yang sedang tayang sekarang, terbaru lebih dulu. Pengecualian: Natal tayang sampai diganti kartu Tahun Baru. */
+function rayaAktif(?int $now = null, int $hari = RAYA_HARI): array {
+    $now ??= time(); $o = []; $jam = sprintf(' %02d:00', RAYA_JAM);
+    for ($i = 0; $i < $hari; $i++) {
         $tgl = date('Y-m-d', strtotime(date('Y-m-d', $now) . " -$i day"));
         $r = rayaPada($tgl);
-        if ($r && $now >= strtotime($tgl . sprintf(' %02d:00', RAYA_JAM))) $o[] = $r;
+        if ($r && $r['tema'] !== 'natal' && $now >= strtotime($tgl . $jam)) $o[] = ['sampai' => date('Y-m-d', strtotime($tgl . ' +' . ($hari - 1) . ' day'))] + $r;
     }
+    $th = (int)date('Y', $now) - (date('n', $now) === '1' ? 1 : 0); $ganti = ($th + 1) . '-01-01';
+    if ($now >= strtotime("$th-12-25$jam") && $now < strtotime($ganti . $jam)) $o[] = ['sampai' => $ganti] + rayaPada("$th-12-25");
     return $o;
 }
 
@@ -119,6 +123,9 @@ function rayaCek(): void {
         $done = jget('raya_done.json', []); $all = jget('pengumuman.json');
         foreach (array_reverse($aktif) as $r) {
             if (in_array($r['tgl'], $done, true)) continue;
+            if ($r['tema'] === 'tahunbaru') { // kartu Tahun Baru menggantikan kartu Natal
+                $all = array_values(array_filter($all, fn($x) => ($x['raya']['tema'] ?? '') !== 'natal'));
+            }
             $fname = 'Kartu Ucapan - ' . $r['judul'] . '.pdf'; $bin = rayaPdf($r);
             $fid = simpanFile($bin, $fname, 'application/pdf', 30 * 86400, 'raya');
             $all[] = ['id' => bin2hex(random_bytes(6)), 'key' => 'raya-' . $r['tgl'], 'judul' => $r['judul'], 'isi' => $r['isi'],

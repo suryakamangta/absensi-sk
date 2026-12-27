@@ -12,13 +12,7 @@ require __DIR__ . '/hariraya.php';
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
 
-/** Masa tayang khusus di website saja (tidak muncul di aplikasi): [tema, tanggal hari raya, tayang sebelum jam ini]. */
-const RAYA_KHUSUS_WEBSITE = [['natal', '2026-12-25', '2027-01-01 01:00']]; // Natal 2026 tampil sampai diganti kartu Tahun Baru
-
-$r = rayaAktif()[0] ?? null;
-foreach (RAYA_KHUSUS_WEBSITE as [$tema, $tgl, $sampai]) {
-    if (!$r && time() >= strtotime($tgl) && time() < strtotime($sampai)) $r = ['sampai' => substr($sampai, 0, 10)] + rayaData($tema, $tgl);
-}
+$r = rayaAktif(null, RAYA_HARI_WEBSITE)[0] ?? null; // bila berdekatan, hari raya terbaru yang tampil
 $lihat = $_GET['lihat'] ?? '';
 if (is_string($lihat) && isset(RAYA_TEMA[$lihat])) {
     $r = null; // jadwal terdekat tema ini
