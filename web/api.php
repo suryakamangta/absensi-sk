@@ -1546,7 +1546,9 @@ try {
             hutCek(); // pengumuman ulang tahun otomatis (sekali per hari mulai 01:00)
             rayaCek(); // ucapan hari raya otomatis (mulai 01:00, tayang 2 hari)
             $all = array_values(array_filter(jget('pengumuman.json'), fn($x) => ($x['sampai'] ?? '') === '' || $x['sampai'] >= $today));
-            usort($all, fn($a, $b) => strcmp($b['at'], $a['at']));
+            // Urutan: kartu hari raya, kartu ulang tahun, lalu pengumuman buatan HRD; masing-masing terbaru di atas.
+            $urut = fn($x) => !empty($x['raya']) ? 0 : (str_starts_with($x['key'] ?? '', 'hut-') ? 1 : 2);
+            usort($all, fn($a, $b) => [$urut($a), $b['at']] <=> [$urut($b), $a['at']]);
             $all = array_map(function ($x) { if (!empty($x['lamp']['fid'])) $x['lamp']['url'] = fileUrl($x['lamp']['fid']); unset($x['lamp']['fid']); return $x; }, array_slice($all, 0, 10));
             out(['ok' => true, 'rows' => $all, 'boleh' => (isHrd($k) || isDir($k)) ? 1 : 0]);
 
