@@ -95,6 +95,7 @@ nav button{position:relative}
 .seg{display:flex;background:var(--bg);border-radius:10px;padding:3px;margin-bottom:10px}.seg button{flex:1;border:0;background:none;padding:8px;border-radius:8px;color:var(--mut);font-weight:700}.seg button.on{background:#fff;color:var(--navy);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .saldo{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.saldo div{background:var(--bg);border-radius:12px;padding:10px 4px}.saldo b{display:block;font-size:24px;color:var(--navy)}.saldo small{color:var(--mut);font-size:11px}
 .info .lamp{display:flex;align-items:center;gap:8px;width:100%;margin:8px 0 4px;padding:9px 10px;border:1px solid #e6cf95;border-radius:10px;background:#fff;color:var(--navy);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}.info .lamp span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.info .lamp small{color:var(--mut);font-weight:500;white-space:nowrap}
+.info.raya{padding:0;overflow:hidden;background:#fff;border-color:var(--line)}.info.raya .krt{display:block;width:100%;padding:0;border:0;background:none;cursor:pointer}.info.raya .krt svg{display:block;width:100%;height:auto}.info.raya .bd{padding:10px 12px 12px}
 .info{border-left:0;background:#fff8e8;border:1px solid #f3dfae;border-radius:12px;padding:10px 12px;margin-top:8px}.info b{display:block}.info p{margin:4px 0 0;font-size:14px;white-space:pre-line}.info small{color:var(--mut);font-size:11px}
 .kv{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}.kv:last-child{border-bottom:0}.kv span{color:var(--mut)}.kv b{text-align:right;font-weight:600;word-break:break-word}.kv .mini{margin-left:6px}
 .slip{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}.slip summary{list-style:none;cursor:pointer;padding:12px;display:flex;justify-content:space-between;gap:8px;align-items:center}.slip summary::-webkit-details-marker{display:none}.slip summary>b{white-space:nowrap}.slip .bd{padding:0 12px 12px}.slip .tot{background:var(--navy);color:#fff;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;margin-top:8px;font-weight:800}
@@ -359,7 +360,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.3'
+  VERSION: '1.9.4'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -843,7 +844,10 @@ async function loadInfo(){
     const ukuran=n=>n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(n/1024))+' KB';
     INFO_LAMP={}; rows.forEach(x=>{ if(x.lamp&&x.lamp.url) INFO_LAMP[x.id]=x.lamp.url; });
     const lamp=x=>x.lamp&&x.lamp.url?`<button class="lamp" onclick="openFile(INFO_LAMP['${x.id}'])"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.9-2.9l8.3-8.3"/></svg><span>${esc(x.lamp.nama)}</span><small>${(x.lamp.ext||'').toUpperCase()} · ${ukuran(x.lamp.size||0)}</small></button>`:'';
-    const html=rows.map(x=>`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p style="white-space:pre-line">${esc(x.isi)}</p>`:''}${lamp(x)}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
+    const kartu=x=>{ // kartu hari raya: gambar tema + baris tanggal (berbayang agar terbaca)
+      const t=x.raya, tema=String(t.tema).replace(/[^a-z]/g,''), gelap=t.tinta!=='#FFFFFF', src=new URL('hari-raya/'+tema+'.jpg',CFG.HOOK).href, tt=(s,y,z)=>s?`<text x="54.8" y="${y+1.8}" fill="${gelap?'#fff':'#000'}" opacity=".6" font-size="${z}" font-weight="700" font-family="system-ui,Roboto,sans-serif">${esc(s)}</text><text x="54" y="${y}" fill="${gelap?esc(t.tinta):'#fff'}" font-size="${z}" font-weight="700" font-family="system-ui,Roboto,sans-serif">${esc(s)}</text>`:'';
+      return `<div class="info raya"><button class="krt" onclick="openFile(INFO_LAMP['${x.id}'])" aria-label="Buka kartu ${esc(x.judul)}"><svg viewBox="0 0 800 564" role="img" aria-label="${esc(x.judul)}"><image href="${src}" width="800" height="564" onerror="this.closest('.krt').remove()"/>${tt(t.besar,t.kecil?512:526,26)}${tt(t.kecil,537,17)}</svg></button><div class="bd"><b>${esc(x.judul)}</b><small>${esc(t.besar)}${t.kecil?' · '+esc(t.kecil):''}</small><p>${esc(x.isi)}</p>${lamp(x)}<small>${esc(x.oleh)} · sampai ${tglPendek(x.sampai)}</small></div></div>`; };
+    const html=rows.map(x=>x.raya?kartu(x):`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p style="white-space:pre-line">${esc(x.isi)}</p>`:''}${lamp(x)}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
     document.querySelectorAll('.infoCard').forEach(c=>{ c.classList.toggle('hidden', !rows.length); c.querySelector('.infoList').innerHTML=html; });
     if($('inList')) $('inList').innerHTML = rows.length ? rows.map(x=>`<div class="kv"><span>${esc(x.judul)}<br><small>${esc(x.at)}</small></span><b><button class="mini red" onclick="hapusInfo('${x.id}',this)">Hapus</button></b></div>`).join('') : '<div class="empty">Belum ada pengumuman.</div>';
   }catch(e){}

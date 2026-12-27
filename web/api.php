@@ -14,6 +14,7 @@ date_default_timezone_set('Asia/Jakarta');
 $CFG = require __DIR__ . '/config.php';
 require __DIR__ . '/rekap_lembur.php';
 require __DIR__ . '/hut.php';
+require __DIR__ . '/hariraya.php';
 
 /* ---------- Unduh file (lampiran pengumuman, rekap Excel): GET api.php?f=<id>&s=<tanda tangan> ---------- */
 function fileSig(string $id): string { global $CFG; return substr(hash_hmac('sha256', $id, (string)$CFG['notion_token'] . '|sk-file'), 0, 24); }
@@ -82,6 +83,10 @@ const LIBUR = [
     '2026-01-01', '2026-01-16', '2026-02-16', '2026-02-17', '2026-03-18', '2026-03-19', '2026-03-20', '2026-03-23', '2026-03-24',
     '2026-04-03', '2026-05-01', '2026-05-14', '2026-05-27', '2026-05-28', '2026-06-01', '2026-06-16', '2026-08-17', '2026-08-25',
     '2026-12-24', '2026-12-25',
+    // SKB 3 Menteri 2027 (libur nasional + cuti bersama), yang jatuh Sabtu/Minggu tidak perlu ditulis.
+    '2027-01-01', '2027-01-05', '2027-02-05', '2027-03-08', '2027-03-09', '2027-03-10', '2027-03-11', '2027-03-12', '2027-03-15',
+    '2027-03-25', '2027-03-26', '2027-05-06', '2027-05-17', '2027-05-18', '2027-05-19', '2027-05-20', '2027-06-01', '2027-08-17',
+    '2027-12-24',
 ];
 const TIPE_LEMBUR = ['Sore', 'Malam', 'Weekend', 'Lembur'];
 const BLN_ID = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -1539,6 +1544,7 @@ try {
         /* ---------- Pengumuman HRD ---------- */
         case 'info_list':
             hutCek(); // pengumuman ulang tahun otomatis (sekali per hari mulai 01:00)
+            rayaCek(); // ucapan hari raya otomatis (mulai 01:00, tayang 2 hari)
             $all = array_values(array_filter(jget('pengumuman.json'), fn($x) => ($x['sampai'] ?? '') === '' || $x['sampai'] >= $today));
             usort($all, fn($a, $b) => strcmp($b['at'], $a['at']));
             $all = array_map(function ($x) { if (!empty($x['lamp']['fid'])) $x['lamp']['url'] = fileUrl($x['lamp']['fid']); unset($x['lamp']['fid']); return $x; }, array_slice($all, 0, 10));

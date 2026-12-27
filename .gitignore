@@ -7,3 +7,4 @@ android/app/build/
 android/local.properties
 web/config.php
 web/data/
+tools/kartu/node_modules/
