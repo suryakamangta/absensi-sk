@@ -15,7 +15,7 @@ button,input,select,textarea{font:inherit}
 .hidden{display:none!important}
 header{background:linear-gradient(135deg,var(--navy),var(--navy2));color:#fff;padding:14px 16px 56px;position:relative}
 .brand{display:flex;align-items:center;gap:10px}
-.logo{width:40px;height:40px;border-radius:50%;background:#fff;display:grid;place-items:center;padding:3px;flex:none}.logo img{width:100%;height:100%;display:block}
+.logo{width:40px;height:40px;flex:none}.logo img{width:100%;height:100%;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
 .brand b{display:block;font-size:15px}.brand small{opacity:.75;font-size:12px}
 .who{margin-top:14px;display:flex;justify-content:space-between;align-items:flex-end}
 .who .nm{font-size:18px;font-weight:700}.who .jb{font-size:12px;opacity:.75}
@@ -360,7 +360,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.4'
+  VERSION: '1.9.5'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -845,7 +845,7 @@ async function loadInfo(){
     INFO_LAMP={}; rows.forEach(x=>{ if(x.lamp&&x.lamp.url) INFO_LAMP[x.id]=x.lamp.url; });
     const lamp=x=>x.lamp&&x.lamp.url?`<button class="lamp" onclick="openFile(INFO_LAMP['${x.id}'])"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.9-2.9l8.3-8.3"/></svg><span>${esc(x.lamp.nama)}</span><small>${(x.lamp.ext||'').toUpperCase()} · ${ukuran(x.lamp.size||0)}</small></button>`:'';
     const kartu=x=>{ // kartu hari raya: gambar tema + baris tanggal (berbayang agar terbaca)
-      const t=x.raya, tema=String(t.tema).replace(/[^a-z]/g,''), gelap=t.tinta!=='#FFFFFF', src=new URL('hari-raya/'+tema+'.jpg',CFG.HOOK).href, tt=(s,y,z)=>s?`<text x="54.8" y="${y+1.8}" fill="${gelap?'#fff':'#000'}" opacity=".6" font-size="${z}" font-weight="700" font-family="system-ui,Roboto,sans-serif">${esc(s)}</text><text x="54" y="${y}" fill="${gelap?esc(t.tinta):'#fff'}" font-size="${z}" font-weight="700" font-family="system-ui,Roboto,sans-serif">${esc(s)}</text>`:'';
+      const t=x.raya, tema=String(t.tema).replace(/[^a-z]/g,''), gelap=t.tinta!=='#FFFFFF', src=new URL('hari-raya/'+tema+'.jpg?v=2',CFG.HOOK).href, tt=(s,y,z)=>s?`<text x="54.8" y="${y+1.8}" fill="${gelap?'#fff':'#000'}" opacity=".6" font-size="${z}" font-weight="700" font-family="system-ui,Roboto,sans-serif">${esc(s)}</text><text x="54" y="${y}" fill="${gelap?esc(t.tinta):'#fff'}" font-size="${z}" font-weight="700" font-family="system-ui,Roboto,sans-serif">${esc(s)}</text>`:'';
       return `<div class="info raya"><button class="krt" onclick="openFile(INFO_LAMP['${x.id}'])" aria-label="Buka kartu ${esc(x.judul)}"><svg viewBox="0 0 800 564" role="img" aria-label="${esc(x.judul)}"><image href="${src}" width="800" height="564" onerror="this.closest('.krt').remove()"/>${tt(t.besar,t.kecil?512:526,26)}${tt(t.kecil,537,17)}</svg></button><div class="bd"><b>${esc(x.judul)}</b><small>${esc(t.besar)}${t.kecil?' · '+esc(t.kecil):''}</small><p>${esc(x.isi)}</p>${lamp(x)}<small>${esc(x.oleh)} · sampai ${tglPendek(x.sampai)}</small></div></div>`; };
     const html=rows.map(x=>x.raya?kartu(x):`<div class="info"><b>${esc(x.judul)}</b>${x.isi?`<p style="white-space:pre-line">${esc(x.isi)}</p>`:''}${lamp(x)}<small>${esc(x.oleh)} · ${esc(x.at)}${x.sampai?' · sampai '+tglPendek(x.sampai):''}</small></div>`).join('');
     document.querySelectorAll('.infoCard').forEach(c=>{ c.classList.toggle('hidden', !rows.length); c.querySelector('.infoList').innerHTML=html; });

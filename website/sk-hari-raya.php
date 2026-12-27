@@ -28,11 +28,11 @@ add_action('wp_footer', function () {
 </style>
 <script>
 (function(){
-  var B='/absensi-sk/', q=(new URLSearchParams(location.search).get('raya')||'').replace(/[^a-z]/g,''), par=q?'lihat='+q:'';
+  var B='/absensi-sk/', q=(new URLSearchParams(location.search).get('raya')||'').replace(/[^a-z]/g,''), en=/^en/i.test(document.documentElement.lang), par=(q?'lihat='+q+'&':'')+(en?'bhs=en':'');
   fetch(B+'raya.php?'+par+'&t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(r){
     if(!r||!r.aktif) return;
     var e=function(s){return String(s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';'})};
-    var gelap=r.tinta!=='#FFFFFF', src=B+'hari-raya/'+String(r.tema).replace(/[^a-z]/g,'')+'.jpg';
+    var gelap=r.tinta!=='#FFFFFF', src=B+'hari-raya/'+(en?'en/':'')+String(r.tema).replace(/[^a-z]/g,'')+'.jpg?v=2';
     var tt=function(s,y,z){ if(!s) return ''; var a='font-size="'+z+'" font-weight="700" font-family="inherit">'+e(s)+'</text>'; return '<text x="54.8" y="'+(y+1.8)+'" fill="'+(gelap?'#fff':'#000')+'" opacity=".6" '+a+'<text x="54" y="'+y+'" fill="'+e(r.tinta)+'" '+a; };
     var im=new Image(); im.onload=pasang; im.src=src;
     var svg='<svg viewBox="0 0 800 564" role="img" aria-label="'+e(r.judul+'. '+r.isi)+'"><image href="'+src+'" width="800" height="564"/>'+tt(r.besar,r.kecil?512:526,26)+tt(r.kecil,537,17)+'</svg>';
@@ -40,9 +40,9 @@ add_action('wp_footer', function () {
       var isi=document.querySelector('.entry-content'), hero=isi&&isi.firstElementChild; if(!hero) return;
       while(hero&&/^(STYLE|SCRIPT|LINK)$/.test(hero.tagName)) hero=hero.nextElementSibling;
       if(!hero) return;
-      var w=document.createElement('div'); w.id='sk-raya'; w.innerHTML='<button type="button" class="k" title="Lihat kartu ucapan">'+svg+'</button>';
+      var w=document.createElement('div'); w.id='sk-raya'; w.innerHTML='<button type="button" class="k" title="'+(en?'View greeting card':'Lihat kartu ucapan')+'">'+svg+'</button>';
       var d=document.createElement('dialog'); d.id='sk-raya-d'; d.setAttribute('aria-label',r.judul);
-      d.innerHTML=svg+'<div class="a"><a href="'+B+'raya.php?pdf=1&'+par+'" target="_blank" rel="noopener">Unduh kartu (PDF)</a><button type="button">Tutup</button></div>';
+      d.innerHTML=svg+'<div class="a"><a href="'+B+'raya.php?pdf=1&'+par+'" target="_blank" rel="noopener">'+(en?'Download card (PDF)':'Unduh kartu (PDF)')+'</a><button type="button">'+(en?'Close':'Tutup')+'</button></div>';
       document.body.appendChild(d);
       w.firstChild.onclick=function(){ d.showModal(); };
       d.querySelector('button').onclick=function(){ d.close(); };

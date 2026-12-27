@@ -119,4 +119,23 @@ const TEMA={
   <path d="M0 564V506Q320 500 520 480H800V564Z" fill="#041C14"/><g fill="#041C14"><path d="M690 484V440L728 412L766 440V484ZM770 484V452H800V484ZM636 484V456H680V484ZM470 492V462L494 446L518 462V492Z"/></g><g fill="#F6DE94"><rect x="722" y="446" width="12" height="16"/><rect x="654" y="466" width="8" height="10"/><rect x="489" y="468" width="9" height="11"/><rect x="780" y="462" width="8" height="10"/></g>
   ${br(820,-14,330,164)}${br(820,20,250,144,.95)}${br(812,-10,190,118,.95)}${br(640,-20,200,172,.9)}${ball(690,60,128,27,'#C4203A')}${ball(752,110,206,23,'#E5BC5C')}${ball(560,28,82,19,'#C4203A')}`}},
 };
+// Versi bahasa Inggris (halaman EN website): [judul], [pesan]
+const EN={
+ tahunbaru:[['Happy','New Year'],['May the new year bring good health,','smooth business, and an even','closer partnership.']],
+ isramikraj:[['Commemorating the','Isra and Mi\u2019raj of','Prophet Muhammad'],['May this blessed journey strengthen our faith','and guide our every step.']],
+ imlek:[['Happy Lunar','New Year'],['Gong Xi Fa Cai.','Wishing you a year of good health,','prosperity, and harmony.']],
+ nyepi:[['Happy Nyepi','Day of Silence'],['May the stillness of Nyepi','bring peace, clarity of mind,','and balance to the universe.']],
+ idulfitri:[['Happy','Eid al-Fitr'],['Eid Mubarak.','We sincerely ask for your forgiveness','for any wrongdoings.']],
+ wafat:[['Commemorating','Good Friday'],['May His love and sacrifice','strengthen our faith, our hope,','and our care for one another.']],
+ paskah:[['Happy','Easter'],['May the joy of His resurrection','bring new hope and peace','to us all.']],
+ buruh:[['Happy International','Labour Day'],['Thank you for the hard work,','perseverance, and dedication','of workers everywhere.']],
+ kenaikan:[['Commemorating the','Ascension of','Jesus Christ'],['May His presence always','strengthen our hope and','guide our every step.']],
+ iduladha:[['Happy','Eid al-Adha'],['May the spirit of sacrifice','nurture sincerity, devotion,','and care for others.']],
+ waisak:[['Happy','Vesak Day'],['Sabbe satta bhavantu sukhitatta.','May all living beings be happy,','peaceful, and full of compassion.']],
+ pancasila:[['Celebrating','Pancasila Day'],['Let us uphold unity, cooperation,','and justice in our work','for Indonesia.']],
+ muharram:[['Happy Islamic','New Year'],['May the spirit of Hijrah guide us','to become better in worship','and in our work.']],
+ maulid:[['Commemorating the','Birth of Prophet','Muhammad'],['May we always follow his example','of honesty, trustworthiness,','and noble character.']],
+ kemerdekaan:[['Happy','Indonesian','Independence','Day'],['Let us honour our freedom','with real work, unity,','and the drive to move forward.']],
+ natal:[['Merry','Christmas'],['May the peace and joy of Christmas','fill your heart, your family,','and your every step.']],
+};
 if(typeof module!=='undefined') module.exports={TEMA};

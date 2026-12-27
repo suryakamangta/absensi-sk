@@ -51,6 +51,28 @@ const RAYA_TEMA = [
     'kemerdekaan' => ['Dirgahayu Republik Indonesia ke-{hut}', 'Merdeka! Mari mengisi kemerdekaan dengan kerja nyata, persatuan, dan semangat untuk terus maju.'],
     'natal'       => ['Selamat Hari Natal {th}', 'Semoga damai dan sukacita Natal memenuhi hati, keluarga, dan setiap langkah kita.'],
 ];
+/** Versi bahasa Inggris (halaman EN website; gambar di hari-raya/en): tema => [judul, isi]. */
+const RAYA_TEMA_EN = [
+    'tahunbaru'   => ['Happy New Year {th}', 'May the new year bring good health, smooth business, and an even closer partnership.'],
+    'isramikraj'  => ['Commemorating the Isra and Mi\'raj of Prophet Muhammad', 'May this blessed journey strengthen our faith and guide our every step.'],
+    'imlek'       => ['Happy Lunar New Year', 'Gong Xi Fa Cai. Wishing you a year of good health, prosperity, and harmony.'],
+    'nyepi'       => ['Happy Nyepi, Day of Silence', 'May the stillness of Nyepi bring peace, clarity of mind, and balance to the universe.'],
+    'idulfitri'   => ['Happy Eid al-Fitr', 'Eid Mubarak. We sincerely ask for your forgiveness for any wrongdoings.'],
+    'wafat'       => ['Commemorating Good Friday', 'May His love and sacrifice strengthen our faith, our hope, and our care for one another.'],
+    'paskah'      => ['Happy Easter', 'May the joy of His resurrection bring new hope and peace to us all.'],
+    'buruh'       => ['Happy International Labour Day', 'Thank you for the hard work, perseverance, and dedication of workers everywhere.'],
+    'kenaikan'    => ['Commemorating the Ascension of Jesus Christ', 'May His presence always strengthen our hope and guide our every step.'],
+    'iduladha'    => ['Happy Eid al-Adha', 'May the spirit of sacrifice nurture sincerity, devotion, and care for others.'],
+    'waisak'      => ['Happy Vesak Day', 'Sabbe satta bhavantu sukhitatta. May all living beings be happy, peaceful, and full of compassion.'],
+    'pancasila'   => ['Celebrating Pancasila Day', 'Let us uphold unity, cooperation, and justice in our work for Indonesia.'],
+    'muharram'    => ['Happy Islamic New Year', 'May the spirit of Hijrah guide us to become better in worship and in our work.'],
+    'maulid'      => ['Commemorating the Birth of Prophet Muhammad', 'May we always follow his example of honesty, trustworthiness, and noble character.'],
+    'kemerdekaan' => ['Happy Indonesian Independence Day', 'Let us honour our freedom with real work, unity, and the drive to move forward.'],
+    'natal'       => ['Merry Christmas {th}', 'May the peace and joy of Christmas fill your heart, your family, and your every step.'],
+];
+/** Istilah di keterangan kartu, Indonesia => Inggris. */
+const RAYA_KET_EN = ['Rabiulawal' => 'Rabi al-Awwal', 'Zulhijah' => 'Dhu al-Hijjah', 'Muharam' => 'Muharram', 'Syawal' => 'Shawwal', ' H' => ' AH',
+    'Tahun Baru Saka' => 'Saka New Year', 'Tahun 2' => 'Kongzili Year 2', ' Kongzili' => ''];
 const RAYA_TINTA_GELAP = ['paskah' => '#2C2250', 'kemerdekaan' => '#8E0D18']; // kartu berlatar terang
 
 /** Data satu hari raya pada tanggal Y-m-d; null bila bukan hari raya. */
@@ -67,6 +89,14 @@ function rayaData(string $tema, string $tgl, string $ket = ''): array {
     return ['tema' => $tema, 'tgl' => $tgl, 'judul' => $isi(RAYA_TEMA[$tema][0]), 'isi' => $isi(RAYA_TEMA[$tema][1]),
         'besar' => $ket !== '' ? $ket : $tglTxt, 'kecil' => $ket !== '' ? $tglTxt : '', 'tinta' => RAYA_TINTA_GELAP[$tema] ?? '#FFFFFF',
         'sampai' => date('Y-m-d', strtotime($tgl . ' +' . (RAYA_HARI - 1) . ' day'))];
+}
+/** Terjemahkan data kartu ke bahasa Inggris. */
+function rayaInggris(array $r): array {
+    $t = strtotime($r['tgl']); $n = (int)date('Y', $t) - 1945;
+    [$j, $i] = RAYA_TEMA_EN[$r['tema']]; $tglTxt = date('l, j F Y', $t);
+    $ket = $r['kecil'] === '' ? '' : ($r['tema'] === 'kemerdekaan'
+        ? $n . (in_array($n % 100, [11, 12, 13], true) ? 'th' : (['th', 'st', 'nd', 'rd'][$n % 10] ?? 'th')) . ' Anniversary' : strtr($r['besar'], RAYA_KET_EN));
+    return ['judul' => strtr($j, ['{th}' => date('Y', $t)]), 'isi' => $i, 'besar' => $ket ?: $tglTxt, 'kecil' => $ket ? $tglTxt : '', 'en' => true] + $r;
 }
 /** Hari raya yang sedang tayang sekarang, terbaru lebih dulu. */
 function rayaAktif(?int $now = null): array {
@@ -106,7 +136,7 @@ function rayaCek(): void {
 
 /** Kartu ucapan PDF A5 lanskap (½ A4): gambar tema + baris tanggal, tanpa library. */
 function rayaPdf(array $r): string {
-    $img = @file_get_contents(__DIR__ . '/hari-raya/' . $r['tema'] . '.jpg');
+    $img = @file_get_contents(__DIR__ . '/hari-raya/' . (empty($r['en']) ? '' : 'en/') . $r['tema'] . '.jpg');
     if ($img === false) throw new RuntimeException('Gambar kartu ' . $r['tema'] . '.jpg tidak ada di folder hari-raya.');
     [$iw, $ih] = getimagesizefromstring($img);
     $W = 595.28; $H = 419.53;
