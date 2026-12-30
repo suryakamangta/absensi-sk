@@ -167,6 +167,8 @@ nav button{position:relative}
       <div class="card hidden" id="koApprCard">
         <h3>Persetujuan koreksi absen</h3>
         <div id="koPending"><div class="empty">Memuat…</div></div>
+        <div class="sec">Jumlah koreksi disetujui per karyawan <span id="koRekTh"></span></div>
+        <div style="overflow-x:auto"><table class="sumtb" id="koRekap"></table></div>
         <div class="sec">Sudah diputuskan</div>
         <div id="koDone"></div>
       </div>
@@ -184,7 +186,7 @@ nav button{position:relative}
         <textarea id="koAlasan" maxlength="200" placeholder="Mis. lupa absen pulang karena buru-buru ke pelabuhan"></textarea>
         <div class="err" id="koErr"></div>
         <button class="btn" id="btnKoreksi">Kirim ke HRD</button>
-        <div class="sec">Pengajuan koreksi saya</div>
+        <div class="sec">Pengajuan koreksi saya <span id="koJml"></span></div>
         <div class="list" id="koSaya"><div class="empty">Memuat…</div></div>
       </div>
     </div>
@@ -382,7 +384,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.6'
+  VERSION: '1.9.7'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -538,10 +540,13 @@ async function loadKoreksi(){
   $('koFormCard').classList.toggle('hidden', !!S.user.appr);
   try{
     const [a,b]=await Promise.all([api({action:'koreksi_saya', id:S.user.id, pin:S.user.pin}), api({action:'koreksi_list', id:S.user.id, pin:S.user.pin})]);
+    if(a.ok) $('koJml').textContent=`· ${a.tahun}: ${a.jumlah||0}x disetujui`;
     if(a.ok) $('koSaya').innerHTML=(a.rows||[]).length?a.rows.map(x=>`<div class="it"><div class="l"><b>${fmtTgl(x.tgl)}</b><small>${koJenis(x.jenis)} ${x.jam}${x.lama?` (tercatat ${x.lama})`:''} · ${esc(x.alasan)}${x.catatan?`<br>HRD: ${esc(x.catatan)}`:''}</small></div><div class="r">${koTag(x.st)}</div></div>`).join(''):'<div class="empty">Belum ada pengajuan koreksi.</div>';
     if(b.ok&&b.boleh){
       $('koApprCard').classList.remove('hidden');
       $('koPending').innerHTML=(b.pending||[]).length?b.pending.map(x=>`<div class="lb"><div class="h"><b>${esc(x.nama)}</b>${koTag(x.st)}</div><div class="meta">${fmtTgl(x.tgl)} · ${koJenis(x.jenis)} jam <b>${x.jam}</b>${x.lama?` (tercatat ${x.lama})`:' (belum tercatat)'} · diajukan ${esc(x.at)}</div><div class="why">${esc(x.alasan)}</div><div class="acts2"><button class="btn green" onclick="putusKoreksi('${x.id}','setuju',this)">Setujui</button><button class="btn red" onclick="putusKoreksi('${x.id}','tolak',this)">Tolak</button></div></div>`).join(''):'<div class="empty">Tidak ada koreksi yang menunggu.</div>';
+      $('koRekTh').textContent=b.tahun||''; const rk=b.rekap||[];
+      $('koRekap').innerHTML=rk.length?'<tr><th>Nama</th><th>Datang</th><th>Pulang</th><th>Total</th></tr>'+rk.map(x=>`<tr><td>${esc(x.nama)}</td><td>${x.masuk}</td><td>${x.pulang}</td><td><b>${x.masuk+x.pulang}</b></td></tr>`).join(''):'<tr><td class="empty">Belum ada.</td></tr>';
       $('koDone').innerHTML=(b.done||[]).length?b.done.map(x=>`<div class="it"><div class="l"><b>${esc(x.nama)}</b><small>${fmtTgl(x.tgl)} · ${koJenis(x.jenis)} ${x.jam} · ${esc(x.oleh)}</small></div><div class="r">${koTag(x.st)}</div></div>`).join(''):'<div class="empty">Belum ada.</div>';
     } else $('koApprCard').classList.add('hidden');
   }catch(e){ $('koSaya').innerHTML=`<div class="empty">${e.message}</div>`; }
