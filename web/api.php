@@ -602,6 +602,8 @@ function anyNum(array $p) {
 }
 
 /** Koreksi absen diputuskan HRD (Akses Rekap Absen, bukan Direktur). Koreksi milik HRD sendiri diputuskan Direktur. */
+const KOREKSI_PANTAU = ['ronald']; // selain HRD & Direktur: boleh melihat riwayat koreksi (tanpa menyetujui)
+function pantauKoreksi(array $k): bool { if (isDir($k) || (isHrd($k) && !isDir($k))) return true; $n = mb_strtolower(txt($k, 'Nama Lengkap')); foreach (KOREKSI_PANTAU as $x) if (str_contains($n, $x)) return true; return false; }
 const DS_KOREKSI = '446a2b01-5d22-81d5-bb34-000bc9d985ea'; // Notion: HRIS SK / Koreksi Absen (log semua pengajuan)
 /** Catat / perbarui pengajuan koreksi di database Notion "Koreksi Absen". Gagal tidak menghentikan proses. */
 function logKoreksiNotion(array $r): string {
@@ -624,8 +626,7 @@ function logKoreksiNotion(array $r): string {
 function bolehPutusKoreksi(array $k, string $kid, array $r): bool {
     if (nid($r['kid']) === nid($kid)) return false;
     if (isHrd($k) && !isDir($k)) return true;
-    if (isDir($k)) { try { $p = notion('GET', '/v1/pages/' . $r['kid']); return isHrd($p) && !isDir($p); } catch (Throwable $e) { return false; } }
-    return false;
+    return false; // koreksi milik HRD sendiri diubah langsung di Notion
 }
 function isHrd(array $k): bool { return chk($k, 'Akses Rekap Absen'); }
 function isDir(array $k): bool { return chk($k, 'Approver Lembur'); }
@@ -1544,13 +1545,13 @@ try {
 
         case 'koreksi_list':
             $all = jget('koreksi_absen.json');
-            $pend = array_values(array_filter($all, fn($r) => $r['st'] === 'Diajukan' && bolehPutusKoreksi($k, $kid, $r)));
-            if (!$pend && !(isHrd($k) && !isDir($k))) out(['ok' => true, 'boleh' => 0, 'pending' => [], 'done' => []]);
-            $done = array_slice(array_reverse(array_values(array_filter($all, fn($r) => $r['st'] !== 'Diajukan'))), 0, 20);
+            if (!pantauKoreksi($k)) out(['ok' => true, 'boleh' => 0, 'pending' => [], 'done' => []]);
+            $pend = array_values(array_map(function ($r) use ($k, $kid) { $r['aksi'] = bolehPutusKoreksi($k, $kid, $r) ? 1 : 0; return $r; }, array_filter($all, fn($r) => $r['st'] === 'Diajukan')));
+            $done = array_slice(array_reverse(array_values(array_filter($all, fn($r) => $r['st'] !== 'Diajukan'))), 0, 50);
             $thn = date('Y'); $per = [];
             foreach ($all as $r) if ($r['st'] === 'Disetujui' && str_starts_with($r['tgl'], $thn)) { $per[$r['nama']] ??= ['nama' => $r['nama'], 'masuk' => 0, 'pulang' => 0]; $per[$r['nama']][$r['jenis']]++; }
             usort($per, fn($a, $b) => ($b['masuk'] + $b['pulang']) <=> ($a['masuk'] + $a['pulang']) ?: strcmp($a['nama'], $b['nama']));
-            out(['ok' => true, 'boleh' => 1, 'pending' => $pend, 'done' => $done, 'rekap' => array_values($per), 'tahun' => $thn]);
+            out(['ok' => true, 'boleh' => 1, 'pending' => $pend, 'done' => $done, 'rekap' => array_values($per), 'tahun' => $thn, 'approver' => (isHrd($k) && !isDir($k)) ? 1 : 0]);
 
         case 'koreksi_putus':
             $all = jget('koreksi_absen.json'); $i = null;
