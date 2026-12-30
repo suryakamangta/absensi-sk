@@ -601,6 +601,13 @@ function anyNum(array $p) {
     return null;
 }
 
+/** Koreksi absen diputuskan HRD (Akses Rekap Absen, bukan Direktur). Koreksi milik HRD sendiri diputuskan Direktur. */
+function bolehPutusKoreksi(array $k, string $kid, array $r): bool {
+    if (nid($r['kid']) === nid($kid)) return false;
+    if (isHrd($k) && !isDir($k)) return true;
+    if (isDir($k)) { try { $p = notion('GET', '/v1/pages/' . $r['kid']); return isHrd($p) && !isDir($p); } catch (Throwable $e) { return false; } }
+    return false;
+}
 function isHrd(array $k): bool { return chk($k, 'Akses Rekap Absen'); }
 function isDir(array $k): bool { return chk($k, 'Approver Lembur'); }
 
@@ -1486,6 +1493,79 @@ try {
             usort($fields, fn($a, $b) => profilUrut($a['n']) <=> profilUrut($b['n']) ?: strnatcasecmp($a['n'], $b['n']));
             $req = array_values(array_filter(jget('ubah_data.json'), fn($r) => nid($r['kid']) === nid($kid)));
             out(['ok' => true, 'fields' => $fields, 'req' => array_slice(array_reverse($req), 0, 10), 'saldo' => isDir($k) ? null : saldoCuti($k)]);
+
+        /* ---------- Koreksi absen (lupa absen datang / lupa absen pulang), disetujui HRD (Vania) ---------- */
+        case 'koreksi_ajukan':
+            if (isDir($k)) fail('Akun Direktur tidak perlu absen.');
+            $tgl = p('tgl'); $jenis = p('jenis'); $jam = p('jam'); $alasan = clean(p('alasan'), 200);
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tgl) || $tgl > $today) fail('Tanggal tidak valid (tidak boleh tanggal yang akan datang).');
+            if ($tgl < date('Y-m-d', strtotime('-31 days'))) fail('Koreksi hanya bisa diajukan maksimal 31 hari ke belakang. Hubungi HRD.');
+            if (!in_array($jenis, ['masuk', 'pulang'], true)) fail('Pilih jenis koreksi.');
+            if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $jam)) fail('Jam tidak valid (format JJ:MM).');
+            if ($tgl === $today && $jam > date('H:i')) fail('Jam koreksi tidak boleh melewati jam sekarang.');
+            if (mb_strlen($alasan) < 5) fail('Tulis alasan koreksi (mis. lupa absen karena langsung rapat).');
+            $all = jget('koreksi_absen.json');
+            foreach ($all as $r) if (nid($r['kid']) === nid($kid) && $r['tgl'] === $tgl && $r['jenis'] === $jenis && $r['st'] === 'Diajukan') fail('Koreksi untuk tanggal & jenis ini masih menunggu HRD.');
+            $row = dayRow($kid, $tgl);
+            $lama = $row ? txt($row, $jenis === 'masuk' ? 'Jam Masuk' : 'Jam Keluar') : '';
+            $all[] = ['id' => bin2hex(random_bytes(6)), 'kid' => $kid, 'nama' => $nama, 'tgl' => $tgl, 'jenis' => $jenis, 'jam' => $jam, 'lama' => $lama,
+                'alasan' => $alasan, 'st' => 'Diajukan', 'at' => date('Y-m-d H:i'), 'oleh' => '', 'putus_at' => '', 'catatan' => ''];
+            jput('koreksi_absen.json', array_slice($all, -1000));
+            out(['ok' => true, 'msg' => 'Pengajuan koreksi absen terkirim ke HRD.']);
+
+        case 'koreksi_saya':
+            $mine = array_values(array_filter(jget('koreksi_absen.json'), fn($r) => nid($r['kid']) === nid($kid)));
+            $boleh = (isHrd($k) && !isDir($k)) || isDir($k);
+            $pend = 0;
+            if ($boleh) foreach (jget('koreksi_absen.json') as $r) if ($r['st'] === 'Diajukan' && bolehPutusKoreksi($k, $kid, $r)) $pend++;
+            out(['ok' => true, 'rows' => array_slice(array_reverse($mine), 0, 20), 'approver' => (isHrd($k) && !isDir($k)) ? 1 : 0, 'pending' => $pend]);
+
+        case 'koreksi_list':
+            $all = jget('koreksi_absen.json');
+            $pend = array_values(array_filter($all, fn($r) => $r['st'] === 'Diajukan' && bolehPutusKoreksi($k, $kid, $r)));
+            if (!$pend && !(isHrd($k) && !isDir($k))) out(['ok' => true, 'boleh' => 0, 'pending' => [], 'done' => []]);
+            $done = array_slice(array_reverse(array_values(array_filter($all, fn($r) => $r['st'] !== 'Diajukan'))), 0, 20);
+            out(['ok' => true, 'boleh' => 1, 'pending' => $pend, 'done' => $done]);
+
+        case 'koreksi_putus':
+            $all = jget('koreksi_absen.json'); $i = null;
+            foreach ($all as $j => $r) if ($r['id'] === p('rid')) $i = $j;
+            if ($i === null) fail('Pengajuan tidak ditemukan.');
+            $r = $all[$i];
+            if ($r['st'] !== 'Diajukan') fail('Pengajuan ini sudah diputuskan.');
+            if (!bolehPutusKoreksi($k, $kid, $r)) fail('Koreksi absen hanya bisa disetujui HRD.');
+            $cat = clean(p('catatan'), 150);
+            if (p('keputusan') === 'setuju') {
+                $row = dayRow($r['kid'], $r['tgl']);
+                $logK = date('Y-m-d H:i') . " KOREKSI " . strtoupper($r['jenis']) . " {$r['jam']} disetujui $nama: {$r['alasan']}";
+                $props = [];
+                if ($r['jenis'] === 'masuk') {
+                    [$hh, $mm] = array_map('intval', explode(':', $r['jam']));
+                    $libur = (int)date('N', strtotime($r['tgl'])) >= 6 || in_array($r['tgl'], LIBUR, true);
+                    $props['Jam Masuk'] = rt($r['jam']);
+                    $props['Terlambat (menit)'] = ['number' => $libur ? 0 : max(0, $hh * 60 + $mm - (int)($CFG['jam_masuk_menit'] ?? 480))];
+                } else $props['Jam Keluar'] = rt($r['jam']);
+                if ($row) {
+                    $old = txt($row, 'Log Absen');
+                    $props['Log Absen'] = rt(($old !== '' ? "$old | " : '') . $logK);
+                    if (sel($row, 'Status Kehadiran') === '') $props['Status Kehadiran'] = ['select' => ['name' => 'Hadir']];
+                    notion('PATCH', '/v1/pages/' . $row['id'], ['properties' => $props]);
+                } else {
+                    $props += [
+                        'Judul' => ['title' => [['text' => ['content' => "{$r['nama']} - {$r['tgl']}"]]]],
+                        'Tanggal' => ['date' => ['start' => $r['tgl']]],
+                        'Karyawan' => ['relation' => [['id' => $r['kid']]]],
+                        'Status Kehadiran' => ['select' => ['name' => 'Hadir']],
+                        'Keterangan Lokasi' => rt('Koreksi absen (disetujui HRD)'),
+                        'Log Absen' => rt($logK),
+                    ];
+                    notion('POST', '/v1/pages', ['parent' => ['type' => 'data_source_id', 'data_source_id' => DS_ABSENSI], 'properties' => $props]);
+                }
+                $all[$i]['st'] = 'Disetujui';
+            } else $all[$i]['st'] = 'Ditolak';
+            $all[$i]['oleh'] = $nama; $all[$i]['putus_at'] = date('Y-m-d H:i'); $all[$i]['catatan'] = $cat;
+            jput('koreksi_absen.json', $all);
+            out(['ok' => true, 'msg' => "Koreksi absen {$r['nama']} " . strtolower($all[$i]['st']) . '.']);
 
         case 'ubah_ajukan':
             $field = p('field'); $nilai = clean(p('nilai'), 300); $alasan = clean(p('alasan'), 200);

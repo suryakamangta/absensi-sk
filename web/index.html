@@ -164,7 +164,29 @@ nav button{position:relative}
 
     <!-- RIWAYAT -->
     <div id="tab-riwayat" class="hidden">
+      <div class="card hidden" id="koApprCard">
+        <h3>Persetujuan koreksi absen</h3>
+        <div id="koPending"><div class="empty">Memuat…</div></div>
+        <div class="sec">Sudah diputuskan</div>
+        <div id="koDone"></div>
+      </div>
       <div class="card"><h3>Riwayat absensi</h3><div class="list" id="riwList"><div class="empty">Memuat…</div></div></div>
+      <div class="card" id="koFormCard">
+        <h3>Ajukan koreksi absen</h3>
+        <div class="foot" style="text-align:left;margin-top:0">Untuk lupa absen datang atau lupa absen pulang (maks. 31 hari ke belakang). Disetujui oleh HRD.</div>
+        <div class="row2">
+          <div><label for="koTgl">Tanggal</label><input type="date" id="koTgl"></div>
+          <div><label for="koJenis">Yang dikoreksi</label><select id="koJenis"><option value="masuk">Lupa absen datang</option><option value="pulang">Lupa absen pulang</option></select></div>
+        </div>
+        <label for="koJam">Jam sebenarnya</label>
+        <input type="time" id="koJam">
+        <label for="koAlasan">Alasan</label>
+        <textarea id="koAlasan" maxlength="200" placeholder="Mis. lupa absen pulang karena buru-buru ke pelabuhan"></textarea>
+        <div class="err" id="koErr"></div>
+        <button class="btn" id="btnKoreksi">Kirim ke HRD</button>
+        <div class="sec">Pengajuan koreksi saya</div>
+        <div class="list" id="koSaya"><div class="empty">Memuat…</div></div>
+      </div>
     </div>
 
     <!-- IZIN -->
@@ -360,7 +382,7 @@ const CFG = {
   OFFICES: [ { name: 'Head Office', lat: -6.1153294, lng: 106.8857221, r: 50 } ],
   JAM_MASUK: '08:00',
   JAM_PULANG: '16:30',
-  VERSION: '1.9.5'
+  VERSION: '1.9.6'
 };
 const $ = id => document.getElementById(id);
 const S = { user:null, loc:null, locAt:0, karyawan:[], busy:false };
@@ -500,9 +522,45 @@ async function loadRiwayat(silent){
       if (x.m && !x.k && x.t!==r.today) tags.push('<span class="tag bad">Tanpa pulang</span>');
       if (pulangAwal(x)) tags.push(`<span class="tag warn">Pulang awal</span>`);
       tags.push(lbTag(x));
-      return `<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small>${tags.join('')||'&nbsp;'}</small></div><div class="r">${x.m||'--:--'} → ${x.k||'--:--'}</div></div>`;
+      const kurang=(!x.s||x.s==='Hadir')&&(!x.m||(!x.k&&x.t!==r.today));
+      const kb=kurang?`<button class="linkbtn" style="background:var(--bg);color:var(--navy);margin-top:4px;font-size:12px;padding:4px 10px" onclick="isiKoreksi('${x.t}','${x.m?'pulang':'masuk'}')">Ajukan koreksi</button>`:'';
+      return `<div class="it"><div class="l"><b>${fmtTgl(x.t)}</b><small>${tags.join('')||'&nbsp;'}</small>${kb}</div><div class="r">${x.m||'--:--'} → ${x.k||'--:--'}</div></div>`;
     }).join('') : '<div class="empty">Belum ada data absensi.</div>';
   }catch(e){ if(!silent) $('riwList').innerHTML=`<div class="empty">${e.message}</div>`; }
+}
+
+/* ---------- Koreksi absen ---------- */
+const KO_ST={Diajukan:'warn',Disetujui:'ok',Ditolak:'bad'};
+const koTag=st=>`<span class="tag ${KO_ST[st]||''}">${st==='Diajukan'?'Menunggu HRD':st}</span>`;
+const koJenis=j=>j==='masuk'?'Absen datang':'Absen pulang';
+function isiKoreksi(t,j){ $('koTgl').value=t; $('koJenis').value=j; $('koJam').value=''; $('koErr').textContent=''; $('koFormCard').scrollIntoView({behavior:'smooth'}); setTimeout(()=>$('koJam').focus(),400); }
+async function loadKoreksi(){
+  $('koFormCard').classList.toggle('hidden', !!S.user.appr);
+  try{
+    const [a,b]=await Promise.all([api({action:'koreksi_saya', id:S.user.id, pin:S.user.pin}), api({action:'koreksi_list', id:S.user.id, pin:S.user.pin})]);
+    if(a.ok) $('koSaya').innerHTML=(a.rows||[]).length?a.rows.map(x=>`<div class="it"><div class="l"><b>${fmtTgl(x.tgl)}</b><small>${koJenis(x.jenis)} ${x.jam}${x.lama?` (tercatat ${x.lama})`:''} · ${esc(x.alasan)}${x.catatan?`<br>HRD: ${esc(x.catatan)}`:''}</small></div><div class="r">${koTag(x.st)}</div></div>`).join(''):'<div class="empty">Belum ada pengajuan koreksi.</div>';
+    if(b.ok&&b.boleh){
+      $('koApprCard').classList.remove('hidden');
+      $('koPending').innerHTML=(b.pending||[]).length?b.pending.map(x=>`<div class="lb"><div class="h"><b>${esc(x.nama)}</b>${koTag(x.st)}</div><div class="meta">${fmtTgl(x.tgl)} · ${koJenis(x.jenis)} jam <b>${x.jam}</b>${x.lama?` (tercatat ${x.lama})`:' (belum tercatat)'} · diajukan ${esc(x.at)}</div><div class="why">${esc(x.alasan)}</div><div class="acts2"><button class="btn green" onclick="putusKoreksi('${x.id}','setuju',this)">Setujui</button><button class="btn red" onclick="putusKoreksi('${x.id}','tolak',this)">Tolak</button></div></div>`).join(''):'<div class="empty">Tidak ada koreksi yang menunggu.</div>';
+      $('koDone').innerHTML=(b.done||[]).length?b.done.map(x=>`<div class="it"><div class="l"><b>${esc(x.nama)}</b><small>${fmtTgl(x.tgl)} · ${koJenis(x.jenis)} ${x.jam} · ${esc(x.oleh)}</small></div><div class="r">${koTag(x.st)}</div></div>`).join(''):'<div class="empty">Belum ada.</div>';
+    } else $('koApprCard').classList.add('hidden');
+  }catch(e){ $('koSaya').innerHTML=`<div class="empty">${e.message}</div>`; }
+}
+async function putusKoreksi(rid,kep,btn){
+  let catatan='';
+  if(kep==='tolak'){ catatan=prompt('Alasan penolakan (opsional):')||''; }
+  btn.disabled=true;
+  try{ const r=await api({action:'koreksi_putus', id:S.user.id, pin:S.user.pin, rid, keputusan:kep, catatan}); if(!r.ok) throw new Error(r.msg); toast(r.msg,'ok'); loadKoreksi(); }
+  catch(e){ toast(e.message,'bad'); btn.disabled=false; }
+}
+async function kirimKoreksi(){
+  const tgl=$('koTgl').value, jenis=$('koJenis').value, jam=$('koJam').value, alasan=$('koAlasan').value.trim();
+  $('koErr').textContent='';
+  if(!tgl||!jam) return $('koErr').textContent='Isi tanggal dan jam.';
+  if(alasan.length<5) return $('koErr').textContent='Tulis alasan koreksi.';
+  const b=$('btnKoreksi'); b.disabled=true;
+  try{ const r=await api({action:'koreksi_ajukan', id:S.user.id, pin:S.user.pin, tgl, jenis, jam, alasan}); if(!r.ok) throw new Error(r.msg); toast(r.msg,'ok'); $('koAlasan').value=''; $('koJam').value=''; loadKoreksi(); }
+  catch(e){ $('koErr').textContent=e.message; } finally{ b.disabled=false; }
 }
 
 /* ---------- Lembur ---------- */
@@ -1123,7 +1181,7 @@ function applyRole(){
 function showTab(t){
   ['home','riwayat','izin','lembur','rekap','akun'].forEach(x=>$('tab-'+x).classList.toggle('hidden', x!==t));
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on', b.dataset.tab===t));
-  if(t==='riwayat') loadRiwayat();
+  if(t==='riwayat') { loadRiwayat(); loadKoreksi(); }
   if(t==='rekap'){ if($('segBulan').classList.contains('on')) loadRekapBulan(); else loadRekap(); }
   if(t==='izin') loadCuti();
   if(t==='akun') loadAkun();
@@ -1142,7 +1200,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   $('btnLogout').onclick=()=>logout();
   $('btnRefresh').onclick=()=>refreshLoc().catch(e=>toast(e.message,'err'));
   $('btnMasuk').onclick=()=>doAbsen('masuk'); $('btnPulang').onclick=()=>doAbsen('pulang');
-  $('btnIzin').onclick=kirimIzin; $('btnLembur').onclick=kirimLembur; $('btnXls').onclick=()=>rekapXls(false); $('btnXlsNotion').onclick=()=>rekapXls(true); $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date(Date.now()+30*864e5)); $('lbTgl').onchange=cekTglLembur; $('lbTgl').min=[ymd(new Date(Date.now()-40*864e5)),'2026-10-30'].sort()[1]; $('rkTgl').onchange=loadRekap;
+  $('btnIzin').onclick=kirimIzin; $('btnKoreksi').onclick=kirimKoreksi; $('btnLembur').onclick=kirimLembur; $('btnXls').onclick=()=>rekapXls(false); $('btnXlsNotion').onclick=()=>rekapXls(true); $('lbTgl').value=ymd(new Date()); $('lbTgl').max=ymd(new Date(Date.now()+30*864e5)); $('lbTgl').onchange=cekTglLembur; $('lbTgl').min=[ymd(new Date(Date.now()-40*864e5)),'2026-10-30'].sort()[1]; $('rkTgl').onchange=loadRekap;
   const geser=n=>{ const d=new Date(($('rkTgl').value||ymd(new Date()))+'T00:00:00'); d.setDate(d.getDate()+n); if(ymd(d)>ymd(new Date())) return; $('rkTgl').value=ymd(d); loadRekap(); };
   $('segHari').onclick=()=>{ setSeg(false); loadRekap(); }; $('segBulan').onclick=()=>setSeg(true);
   $('btnGaji').onclick=bukaGaji; $('btnPin').onclick=gantiPin; $('btnInfo').onclick=pasangInfo;
